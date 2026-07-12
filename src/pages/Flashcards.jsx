@@ -14,7 +14,7 @@ const STATS_UPDATE_ENDPOINT =
   "https://script.google.com/macros/s/AKfycbwqRrcibIy_4Qwt6-2cUmxTOHBXZNXHmvx9xpAN_ZFY3EKMH8d_VLiITIlyrhHaV1lvOg/exec";
 
 const PASS_THRESHOLD = 50;
-const PART1_PASS_THRESHOLD = 40;
+const PART1_PASS_THRESHOLD = 30;
 const AUTO_PASS_ATTEMPT_COUNT = 5;
 const XP_PER_SUCCESS_CARD = 1;
 const XP_BONUSES = [
