@@ -10,12 +10,11 @@ import ScheduleDetail from "./pages/ScheduleDetail";
 import Login from "./pages/Login";
 import Flashcards from "./pages/Flashcards";
 import GrowthStats from "./pages/GrowthStats";
+import { hasValidLoginSession } from "./utils/loginSession";
 import "./App.css";
 
-const LOGIN_USER_KEY = "josephineLoginUser";
-
 function ProtectedLayout() {
-  const isLoggedIn = Boolean(localStorage.getItem(LOGIN_USER_KEY));
+  const isLoggedIn = hasValidLoginSession();
   const location = useLocation();
 
   if (!isLoggedIn) {

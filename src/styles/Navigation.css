@@ -134,6 +134,12 @@
   color: #ffffff;
 }
 
+.nav-logout-button {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
 /* 반응형 디자인 */
 @media (max-width: 768px) {
   .nav-container {

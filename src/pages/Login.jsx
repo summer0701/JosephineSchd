@@ -1,9 +1,8 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
+import { hasValidLoginSession, saveLoginSession } from "../utils/loginSession";
 
 const SHEET_ID = "1B3EHtBTg-uyolVGvJz0y5sP2Jj2NjGzR0nj17vLRsfY";
-const LOGIN_USER_KEY = "josephineLoginUser";
-const LOGIN_CLASS_KEY = "josephineLoginClass";
 
 const parseCsv = (csvText) => {
   const rows = [];
@@ -92,6 +91,10 @@ function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
+  if (hasValidLoginSession()) {
+    return <Navigate to="/flashcards" replace />;
+  }
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setErrorMessage("");
@@ -108,8 +111,7 @@ function Login() {
         return;
       }
 
-      localStorage.setItem(LOGIN_USER_KEY, matchedUser.name);
-      localStorage.setItem(LOGIN_CLASS_KEY, matchedUser.className || "class1");
+      saveLoginSession(matchedUser.name, matchedUser.className);
       navigate("/flashcards");
     } catch (error) {
       console.error("로그인 오류:", error);

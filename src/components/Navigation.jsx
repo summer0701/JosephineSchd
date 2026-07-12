@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import "../styles/Navigation.css";
+import { clearLoginSession } from "../utils/loginSession";
 
 const XP_SHEET_ID = "1B3EHtBTg-uyolVGvJz0y5sP2Jj2NjGzR0nj17vLRsfY";
 const LOGIN_USER_KEY = "josephineLoginUser";
@@ -103,10 +104,16 @@ const fetchStudentCoin = async (studentName, className) => {
 
 function Navigation() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [coin, setCoin] = useState(null);
 
   const isActive = (path) => {
     return location.pathname === path ? "active" : "";
+  };
+
+  const handleLogout = () => {
+    clearLoginSession();
+    navigate("/", { replace: true });
   };
 
   useEffect(() => {
@@ -183,6 +190,11 @@ function Navigation() {
             >
               플래시카드
             </Link>
+          </li>
+          <li className="nav-item">
+            <button type="button" className="nav-link nav-logout-button" onClick={handleLogout}>
+              로그아웃
+            </button>
           </li>
         </ul>
       </div>
