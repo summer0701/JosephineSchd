@@ -1,13 +1,13 @@
 {
   "files": {
     "main.css": "/JosephineSchd/static/css/main.21e961f3.css",
-    "main.js": "/JosephineSchd/static/js/main.4abd3a6a.js",
+    "main.js": "/JosephineSchd/static/js/main.78339b04.js",
     "index.html": "/JosephineSchd/index.html",
     "main.21e961f3.css.map": "/JosephineSchd/static/css/main.21e961f3.css.map",
-    "main.4abd3a6a.js.map": "/JosephineSchd/static/js/main.4abd3a6a.js.map"
+    "main.78339b04.js.map": "/JosephineSchd/static/js/main.78339b04.js.map"
   },
   "entrypoints": [
     "static/css/main.21e961f3.css",
-    "static/js/main.4abd3a6a.js"
+    "static/js/main.78339b04.js"
   ]
 }
