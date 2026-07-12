@@ -1091,7 +1091,7 @@ function Flashcards() {
   const applySpokenText = (spokenText) => {
     if (currentCard.phase === "t1") {
       const recognizedText = normalizeText(spokenText);
-      const nextScore = calculateSimilarity(currentCard.english, recognizedText);
+      const nextScore = calculateLetterSimilarity(currentCard.english, recognizedText);
       const nextAttempts = currentCard.attempts + 1;
       const autoPassed = nextAttempts >= PART1_AUTO_PASS_ATTEMPT_COUNT;
       const passed = nextScore >= PART1_PASS_THRESHOLD || autoPassed;
