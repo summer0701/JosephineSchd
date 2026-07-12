@@ -4,6 +4,43 @@ import { hasValidLoginSession, saveLoginSession } from "../utils/loginSession";
 
 const SHEET_ID = "1B3EHtBTg-uyolVGvJz0y5sP2Jj2NjGzR0nj17vLRsfY";
 
+const loginFallbackStyles = `
+  .login-page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  }
+  .login-card {
+    width: 100%;
+    max-width: 420px;
+    padding: 40px 35px;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.98);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.14);
+    text-align: center;
+  }
+  .login-card h2 { margin-bottom: 15px; color: #3b3d8c; font-size: 2rem; }
+  .login-card p { margin-bottom: 30px; color: #555; line-height: 1.6; }
+  .login-form { display: grid; gap: 16px; text-align: left; }
+  .login-form label { color: #4b4f7a; font-size: 0.95rem; font-weight: 600; }
+  .login-form input {
+    width: 100%; padding: 14px 16px; border: 1px solid #d2d6e6;
+    border-radius: 14px; font-size: 1rem; color: #333; outline: none;
+  }
+  .login-form button {
+    width: 100%; padding: 14px 16px; border: 0; border-radius: 14px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: #fff; font-size: 1rem; font-weight: 700; cursor: pointer;
+  }
+  @media (max-width: 480px) {
+    .login-page { padding: 20px 14px; }
+    .login-card { padding: 30px 22px; }
+  }
+`;
+
 const parseCsv = (csvText) => {
   const rows = [];
   let row = [];
@@ -123,6 +160,7 @@ function Login() {
 
   return (
     <div className="login-page">
+      <style>{loginFallbackStyles}</style>
       <div className="login-card">
         <h2>로그인</h2>
         <p>강의 페이지에 접속하려면 아래에 로그인해주세요.</p>
