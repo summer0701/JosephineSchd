@@ -14,6 +14,7 @@ const STATS_UPDATE_ENDPOINT =
   "https://script.google.com/macros/s/AKfycbwqRrcibIy_4Qwt6-2cUmxTOHBXZNXHmvx9xpAN_ZFY3EKMH8d_VLiITIlyrhHaV1lvOg/exec";
 
 const PASS_THRESHOLD = 50;
+const PART1_PASS_THRESHOLD = 40;
 const AUTO_PASS_ATTEMPT_COUNT = 5;
 const XP_PER_SUCCESS_CARD = 1;
 const XP_BONUSES = [
@@ -187,7 +188,7 @@ const createWordExercise = (word, previousStatus = "idle") => {
     ? eligibleIndexes
     : [...eligibleIndexes, ...fallbackIndexes];
   const hiddenIndexes = shuffleItems(hiddenCandidates)
-    .slice(0, Math.min(2, letters.length))
+    .slice(0, Math.min(3, letters.length))
     .sort((a, b) => a - b);
 
   return {
@@ -961,7 +962,7 @@ function Flashcards() {
       const nextScore = calculateSimilarity(currentCard.english, recognizedText);
       const nextAttempts = currentCard.attempts + 1;
       const autoPassed = nextAttempts >= AUTO_PASS_ATTEMPT_COUNT;
-      const passed = nextScore >= PASS_THRESHOLD || autoPassed;
+      const passed = nextScore >= PART1_PASS_THRESHOLD || autoPassed;
       const wordExercise = passed
         ? createWordExercise(currentCard.english, "passed")
         : { ...(currentCard.wordExercise || createWordExercise(currentCard.english)), speakingStatus: "failed", recognizedText };
@@ -1592,7 +1593,7 @@ function Flashcards() {
 
         <div className="flashcard-progress">
           <span>{cards.length > 0 ? `${currentIndex + 1} / ${cards.length}` : "0 / 0"}</span>
-          <span>통과 기준 {PASS_THRESHOLD}%</span>
+          <span>통과 기준 {currentCard?.phase === "t1" ? PART1_PASS_THRESHOLD : PASS_THRESHOLD}%</span>
         </div>
 
         <div className={`flashcard-card ${currentCard?.type || ""}`}>
