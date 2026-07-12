@@ -1181,8 +1181,9 @@ function Flashcards() {
     const exercise = currentCard?.wordExercise;
     const tile = exercise?.letterTiles.find((item) => item.id === tileId);
     if (!exercise || !tile) return;
+    const targetLetters = getLetters(currentCard.english);
 
-    if (tile.originalIndex !== slotIndex) {
+    if (tile.letter !== targetLetters[slotIndex]) {
       setShakeSlotIndex(slotIndex);
       setLetterFeedback("이 위치가 아니에요. 다시 넣어보세요.");
       vibrate([20, 40, 20]);
@@ -1190,10 +1191,15 @@ function Flashcards() {
       return;
     }
 
-    const nextTiles = exercise.letterTiles.map((item) =>
-      item.id === tileId ? { ...item, placedIndex: slotIndex } : item
+    const nextTiles = exercise.letterTiles.map((item) => {
+      if (item.id === tileId) return { ...item, placedIndex: slotIndex };
+      // 이미 채워진 칸에 놓으면 기존 타일은 다시 타일 목록으로 돌려보낸다.
+      if (item.placedIndex === slotIndex) return { ...item, placedIndex: null };
+      return item;
+    });
+    const completed = exercise.hiddenIndexes.every((index) =>
+      nextTiles.some((item) => item.placedIndex === index && item.letter === targetLetters[index])
     );
-    const completed = nextTiles.every((item) => item.placedIndex === item.originalIndex);
     const nextExercise = { ...exercise, letterTiles: nextTiles, completed };
     let nextCards = cards;
     setCards((previousCards) => {
@@ -1210,8 +1216,31 @@ function Flashcards() {
     }
   };
 
+  const getNearestLetterSlot = (clientX, clientY) => {
+    const exactTarget = document.elementFromPoint(clientX, clientY)?.closest("[data-letter-slot]");
+    if (exactTarget) return exactTarget;
+
+    const maximumDistance = window.matchMedia?.("(pointer: coarse)").matches ? 72 : 42;
+    let nearestTarget = null;
+    let nearestDistance = Infinity;
+
+    document.querySelectorAll("[data-letter-slot]").forEach((element) => {
+      const rect = element.getBoundingClientRect();
+      const nearestX = Math.max(rect.left, Math.min(clientX, rect.right));
+      const nearestY = Math.max(rect.top, Math.min(clientY, rect.bottom));
+      const distance = Math.hypot(clientX - nearestX, clientY - nearestY);
+
+      if (distance < nearestDistance) {
+        nearestTarget = element;
+        nearestDistance = distance;
+      }
+    });
+
+    return nearestDistance <= maximumDistance ? nearestTarget : null;
+  };
+
   const handleLetterPointerUp = (event, tileId) => {
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-letter-slot]");
+    const target = getNearestLetterSlot(event.clientX, event.clientY);
     if (target) placeLetterTile(tileId, Number(target.dataset.letterSlot));
     setDraggingLetterTileId(null);
     setLetterDragPosition(null);
@@ -1220,7 +1249,7 @@ function Flashcards() {
 
   const handleLetterPointerMove = (event) => {
     if (!draggingLetterTileId) return;
-    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-letter-slot]");
+    const target = getNearestLetterSlot(event.clientX, event.clientY);
     setLetterDragPosition({ x: event.clientX, y: event.clientY });
     setDropSlotIndex(target ? Number(target.dataset.letterSlot) : null);
   };
