@@ -958,17 +958,31 @@ function Flashcards() {
   const applySpokenText = (spokenText) => {
     if (currentCard.phase === "t1") {
       const recognizedText = normalizeText(spokenText);
-      const passed = recognizedText === normalizeText(currentCard.english);
+      const nextScore = calculateSimilarity(currentCard.english, recognizedText);
+      const nextAttempts = currentCard.attempts + 1;
+      const autoPassed = nextAttempts >= AUTO_PASS_ATTEMPT_COUNT;
+      const passed = nextScore >= PASS_THRESHOLD || autoPassed;
       const wordExercise = passed
         ? createWordExercise(currentCard.english, "passed")
         : { ...(currentCard.wordExercise || createWordExercise(currentCard.english)), speakingStatus: "failed", recognizedText };
 
       setCards((previousCards) => previousCards.map((card, index) =>
         index === currentIndex
-          ? { ...card, lastSpokenText: recognizedText, lastScore: passed ? 100 : 0, wordExercise }
+          ? {
+              ...card,
+              attempts: nextAttempts,
+              bestScore: Math.max(card.bestScore, autoPassed ? 100 : nextScore),
+              lastSpokenText: recognizedText,
+              lastScore: autoPassed ? 100 : nextScore,
+              wordExercise,
+            }
           : card
       ));
-      setLetterFeedback(passed ? "발음 성공! 이제 빠진 알파벳을 채워보세요." : "인식된 단어가 달라요. 다시 말해보세요.");
+      setLetterFeedback(
+        passed
+          ? "발음 성공! 이제 빠진 알파벳을 채워보세요."
+          : `일치율 ${nextScore}%예요. 다시 말해보세요.`
+      );
       if (passed) {
         vibrate(20);
         playSuccessSound();
