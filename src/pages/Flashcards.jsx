@@ -167,6 +167,49 @@ const getLetters = (text) =>
     .replace(/[^a-z]/g, "")
     .split("");
 
+const shuffleItems = (items) => {
+  const nextItems = [...items];
+  for (let index = nextItems.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [nextItems[index], nextItems[swapIndex]] = [nextItems[swapIndex], nextItems[index]];
+  }
+  return nextItems;
+};
+
+const createWordExercise = (word, previousStatus = "idle") => {
+  const letters = getLetters(word);
+  const eligibleIndexes = letters.map((_, index) => index).filter(
+    (index) => index > 0 && index < letters.length - 1
+  );
+  // 기본적으로 첫·마지막 글자를 남기되, 짧은 단어도 항상 두 글자를 연습할 수 있게 보완한다.
+  const fallbackIndexes = letters.map((_, index) => index).filter((index) => !eligibleIndexes.includes(index));
+  const hiddenCandidates = eligibleIndexes.length >= 2
+    ? eligibleIndexes
+    : [...eligibleIndexes, ...fallbackIndexes];
+  const hiddenIndexes = shuffleItems(hiddenCandidates)
+    .slice(0, Math.min(2, letters.length))
+    .sort((a, b) => a - b);
+
+  return {
+    speakingStatus: previousStatus,
+    recognizedText: "",
+    hiddenIndexes,
+    letterTiles: shuffleItems(
+      hiddenIndexes.map((originalIndex) => ({
+        id: `${originalIndex}-${Math.random().toString(36).slice(2, 8)}`,
+        letter: letters[originalIndex],
+        originalIndex,
+        placedIndex: null,
+      }))
+    ),
+    completed: false,
+  };
+};
+
+const vibrate = (pattern) => {
+  if (navigator.vibrate) navigator.vibrate(pattern);
+};
+
 const getWordFrequency = (words) =>
   words.reduce((map, word) => {
     map[word] = (map[word] || 0) + 1;
@@ -510,6 +553,13 @@ const fetchFlashcards = async (className) => {
       id: `${card.sourceId}-t1`,
       phase: "t1",
       phaseLabel: "T1",
+      wordExercise: {
+        speakingStatus: "idle",
+        recognizedText: "",
+        hiddenIndexes: [],
+        letterTiles: [],
+        completed: false,
+      },
     }));
 
   const t2RepeatCards = sourceCards
@@ -680,6 +730,11 @@ function Flashcards() {
   const [compositionAnswer, setCompositionAnswer] = useState([]);
   const [draggedBankWord, setDraggedBankWord] = useState(null);
   const [draggedAnswerIndex, setDraggedAnswerIndex] = useState(null);
+  const [draggingLetterTileId, setDraggingLetterTileId] = useState(null);
+  const [letterDragPosition, setLetterDragPosition] = useState(null);
+  const [dropSlotIndex, setDropSlotIndex] = useState(null);
+  const [letterFeedback, setLetterFeedback] = useState("");
+  const [shakeSlotIndex, setShakeSlotIndex] = useState(null);
 
   const currentCard = cards[currentIndex];
   const results = useMemo(() => calculateResults(cards), [cards]);
@@ -708,7 +763,27 @@ function Flashcards() {
 
       try {
         const loadedCards = await fetchFlashcards(className);
-        setCards(loadedCards);
+        const savedCards = JSON.parse(
+          localStorage.getItem(`speakRankWordProgress:${className}:${localStorage.getItem(LOGIN_USER_KEY) || ""}`) || "null"
+        );
+        const restoredCards = Array.isArray(savedCards) && savedCards.length === loadedCards.length
+          ? loadedCards.map((card, index) => {
+              const savedCard = savedCards[index];
+              const shouldRestoreCompletedWord = false;
+
+              return {
+                ...card,
+                ...savedCard,
+                // Part 1 스크램블은 다시 열 때마다 항상 빈 칸에서 시작한다.
+                wordExercise: shouldRestoreCompletedWord ? savedCard.wordExercise : card.wordExercise,
+                ...(card.phase === "t1" && !shouldRestoreCompletedWord
+                  ? { passed: false, attempts: 0, bestScore: 0, lastSpokenText: "", lastScore: null }
+                  : {}),
+                wordBank: card.wordBank,
+              };
+            })
+          : loadedCards;
+        setCards(restoredCards);
         setCurrentIndex(0);
         setHasStarted(false);
         setPartCheckpoint(null);
@@ -754,8 +829,13 @@ function Flashcards() {
   }, [currentCard?.id, currentCard]);
 
   useEffect(() => {
+    if (!studentName || !className || cards.length === 0) return;
+    localStorage.setItem(`speakRankWordProgress:${className}:${studentName}`, JSON.stringify(cards));
+  }, [cards, className, studentName]);
+
+  useEffect(() => {
     const shouldAutoPlayTts =
-      ["t1", "t2-repeat"].includes(currentCard?.phase) &&
+      currentCard?.phase === "t2-repeat" &&
       !autoTtsCardIdsRef.current.has(currentCard.id);
 
     if (
@@ -791,6 +871,7 @@ function Flashcards() {
       isLoading ||
       isListening ||
       isSpeaking ||
+      currentCard.phase === "t1" ||
       currentCard.phase === "t2-translate" ||
       pendingInitialTtsCardIdRef.current === currentCard.id ||
       autoSttCardIdsRef.current.has(currentCard.id)
@@ -875,6 +956,26 @@ function Flashcards() {
   };
 
   const applySpokenText = (spokenText) => {
+    if (currentCard.phase === "t1") {
+      const recognizedText = normalizeText(spokenText);
+      const passed = recognizedText === normalizeText(currentCard.english);
+      const wordExercise = passed
+        ? createWordExercise(currentCard.english, "passed")
+        : { ...(currentCard.wordExercise || createWordExercise(currentCard.english)), speakingStatus: "failed", recognizedText };
+
+      setCards((previousCards) => previousCards.map((card, index) =>
+        index === currentIndex
+          ? { ...card, lastSpokenText: recognizedText, lastScore: passed ? 100 : 0, wordExercise }
+          : card
+      ));
+      setLetterFeedback(passed ? "발음 성공! 이제 빠진 알파벳을 채워보세요." : "인식된 단어가 달라요. 다시 말해보세요.");
+      if (passed) {
+        vibrate(20);
+        playSuccessSound();
+      }
+      return;
+    }
+
     const targetText = currentCard.english;
     const nextScore =
       currentCard.phase === "t1"
@@ -920,6 +1021,62 @@ function Flashcards() {
       playSuccessSound();
       window.setTimeout(() => moveToNextCard(nextCards), 700);
     }
+  };
+
+  const resetWordExercise = () => {
+    if (!currentCard?.wordExercise?.speakingStatus || currentCard.wordExercise.speakingStatus !== "passed") return;
+    setCards((previousCards) => previousCards.map((card, index) =>
+      index === currentIndex ? { ...card, wordExercise: createWordExercise(card.english, "passed") } : card
+    ));
+    setLetterFeedback("새로운 빈칸으로 다시 섞었어요.");
+  };
+
+  const placeLetterTile = (tileId, slotIndex) => {
+    const exercise = currentCard?.wordExercise;
+    const tile = exercise?.letterTiles.find((item) => item.id === tileId);
+    if (!exercise || !tile) return;
+
+    if (tile.originalIndex !== slotIndex) {
+      setShakeSlotIndex(slotIndex);
+      setLetterFeedback("이 위치가 아니에요. 다시 넣어보세요.");
+      vibrate([20, 40, 20]);
+      window.setTimeout(() => setShakeSlotIndex(null), 300);
+      return;
+    }
+
+    const nextTiles = exercise.letterTiles.map((item) =>
+      item.id === tileId ? { ...item, placedIndex: slotIndex } : item
+    );
+    const completed = nextTiles.every((item) => item.placedIndex === item.originalIndex);
+    const nextExercise = { ...exercise, letterTiles: nextTiles, completed };
+    let nextCards = cards;
+    setCards((previousCards) => {
+      nextCards = previousCards.map((card, index) => index === currentIndex
+        ? { ...card, wordExercise: nextExercise, passed: completed, bestScore: completed ? 100 : card.bestScore }
+        : card);
+      return nextCards;
+    });
+    setLetterFeedback(completed ? `완성했어요! ${currentCard.english} ${currentCard.korean || ""}` : "정확해요!");
+    vibrate(completed ? [20, 50, 30] : 15);
+    if (completed) {
+      playSuccessSound();
+      window.setTimeout(() => moveToNextCard(nextCards), 1000);
+    }
+  };
+
+  const handleLetterPointerUp = (event, tileId) => {
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-letter-slot]");
+    if (target) placeLetterTile(tileId, Number(target.dataset.letterSlot));
+    setDraggingLetterTileId(null);
+    setLetterDragPosition(null);
+    setDropSlotIndex(null);
+  };
+
+  const handleLetterPointerMove = (event) => {
+    if (!draggingLetterTileId) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-letter-slot]");
+    setLetterDragPosition({ x: event.clientX, y: event.clientY });
+    setDropSlotIndex(target ? Number(target.dataset.letterSlot) : null);
   };
 
   const applyCompositionAnswer = () => {
@@ -1443,6 +1600,66 @@ function Flashcards() {
                 <p className="flashcard-guide-text">{currentCard.pronunciationGuide}</p>
               )}
               <p className="flashcard-sub-text">{getCardPromptText(currentCard)}</p>
+              {currentCard.phase === "t1" && currentCard.wordExercise?.speakingStatus === "passed" && (
+                <div className="word-exercise" aria-live="polite">
+                  <div className="word-slots" aria-label="빠진 알파벳 채우기">
+                    {getLetters(currentCard.english).map((letter, index) => {
+                      const hidden = currentCard.wordExercise.hiddenIndexes.includes(index);
+                      const placedTile = currentCard.wordExercise.letterTiles.find((tile) => tile.placedIndex === index);
+                      return (
+                        <div
+                          className={`word-letter-slot ${hidden ? "is-empty" : ""} ${dropSlotIndex === index ? "is-drop-target" : ""} ${shakeSlotIndex === index ? "is-shaking" : ""}`}
+                          data-letter-slot={hidden ? index : undefined}
+                          key={`${letter}-${index}`}
+                        >
+                          {hidden && placedTile ? (
+                            <button
+                              type="button"
+                              className="letter-tile placed"
+                              onPointerDown={(event) => {
+                                event.preventDefault();
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                                setDraggingLetterTileId(placedTile.id);
+                                setLetterDragPosition({ x: event.clientX, y: event.clientY });
+                              }}
+                              onPointerMove={handleLetterPointerMove}
+                              onPointerUp={(event) => handleLetterPointerUp(event, placedTile.id)}
+                              onPointerCancel={() => { setDraggingLetterTileId(null); setLetterDragPosition(null); setDropSlotIndex(null); }}
+                            >{placedTile.letter}</button>
+                          ) : hidden ? "" : letter}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="letter-bank" aria-label="섞인 알파벳">
+                    {currentCard.wordExercise.letterTiles.filter((tile) => tile.placedIndex === null).map((tile) => (
+                      <button
+                        className={`letter-tile ${draggingLetterTileId === tile.id ? "is-dragging" : ""}`}
+                        type="button"
+                        key={tile.id}
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          setDraggingLetterTileId(tile.id);
+                          setLetterDragPosition({ x: event.clientX, y: event.clientY });
+                        }}
+                        onPointerMove={handleLetterPointerMove}
+                        onPointerUp={(event) => handleLetterPointerUp(event, tile.id)}
+                        onPointerCancel={() => { setDraggingLetterTileId(null); setLetterDragPosition(null); setDropSlotIndex(null); }}
+                      >{tile.letter}</button>
+                    ))}
+                  </div>
+                  {draggingLetterTileId && letterDragPosition && (
+                    <span
+                      className="letter-drag-preview"
+                      aria-hidden="true"
+                      style={{ left: letterDragPosition.x, top: letterDragPosition.y }}
+                    >
+                      {currentCard.wordExercise.letterTiles.find((tile) => tile.id === draggingLetterTileId)?.letter}
+                    </span>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <p className="flashcard-main-text">학습할 카드가 없습니다.</p>
@@ -1551,10 +1768,16 @@ function Flashcards() {
                 className="flashcard-primary-button"
                 type="button"
                 onClick={startListening}
-                disabled={!currentCard || isListening || isSpeaking}
+                disabled={!currentCard || isListening || isSpeaking || (currentCard.phase === "t1" && currentCard.wordExercise?.speakingStatus === "passed")}
               >
                 {isListening ? "듣는 중" : currentCard?.lastSpokenText ? "다시 말하기" : "말하기 시작"}
               </button>
+            </>
+          )}
+          {currentCard?.phase === "t1" && currentCard.wordExercise?.speakingStatus === "passed" && (
+            <>
+              <button className="flashcard-secondary-button" type="button" onClick={resetWordExercise}>다시 섞기</button>
+              <button className="flashcard-secondary-button" type="button" onClick={resetWordExercise}>초기화</button>
             </>
           )}
           <button
