@@ -16,6 +16,7 @@ const STATS_UPDATE_ENDPOINT =
 const PASS_THRESHOLD = 50;
 const PART1_PASS_THRESHOLD = 30;
 const AUTO_PASS_ATTEMPT_COUNT = 5;
+const PART1_AUTO_PASS_ATTEMPT_COUNT = 3;
 const XP_PER_SUCCESS_CARD = 1;
 const XP_BONUSES = [
   { minAverage: 90, xp: 10 },
@@ -1092,7 +1093,7 @@ function Flashcards() {
       const recognizedText = normalizeText(spokenText);
       const nextScore = calculateSimilarity(currentCard.english, recognizedText);
       const nextAttempts = currentCard.attempts + 1;
-      const autoPassed = nextAttempts >= AUTO_PASS_ATTEMPT_COUNT;
+      const autoPassed = nextAttempts >= PART1_AUTO_PASS_ATTEMPT_COUNT;
       const passed = nextScore >= PART1_PASS_THRESHOLD || autoPassed;
       const wordExercise = passed
         ? createWordExercise(currentCard.english, "passed")
