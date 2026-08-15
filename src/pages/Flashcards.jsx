@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  FLASHCARD_VOICE_FLOW_STATES,
+  isVoiceFlowStarting,
+  shouldAutoStartCardVoice,
+} from "../utils/flashcardVoiceFlow";
 
 const LOGIN_USER_KEY = "josephineLoginUser";
 const LOGIN_CLASS_KEY = "josephineLoginClass";
@@ -478,7 +483,7 @@ const playRecordingStartSound = () => {
   }, 350);
 };
 
-const speakEnglish = (text, onUnsupported, onDone) => {
+const speakEnglish = (text, { onUnsupported, onStart, onDone }) => {
   if (!window.speechSynthesis) {
     onUnsupported();
     onDone();
@@ -489,6 +494,7 @@ const speakEnglish = (text, onUnsupported, onDone) => {
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = "en-US";
   utterance.rate = 0.9;
+  utterance.onstart = onStart;
   utterance.onend = onDone;
   utterance.onerror = onDone;
   window.speechSynthesis.speak(utterance);
@@ -713,9 +719,9 @@ function Flashcards() {
   const recognitionRef = useRef(null);
   const transcriptRef = useRef("");
   const sessionIdRef = useRef(`speakrank-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const autoTtsCardIdsRef = useRef(new Set());
-  const autoSttCardIdsRef = useRef(new Set());
-  const pendingInitialTtsCardIdRef = useRef("");
+  const autoVoiceCardIdsRef = useRef(new Set());
+  const activeAutoVoiceCardIdRef = useRef("");
+  const recognitionErrorRef = useRef("");
   const mediaRecorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const recordingStreamRef = useRef(null);
@@ -729,6 +735,7 @@ function Flashcards() {
   const [isLoading, setIsLoading] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceFlow, setVoiceFlow] = useState(FLASHCARD_VOICE_FLOW_STATES.IDLE);
   const [recordings, setRecordings] = useState({});
   const [recordingCardId, setRecordingCardId] = useState(null);
   const [playingRecordingCardId, setPlayingRecordingCardId] = useState(null);
@@ -751,7 +758,12 @@ function Flashcards() {
   const currentRecordingUrl = currentCard ? recordings[currentCard.id] : "";
   const isRecording = Boolean(recordingCardId);
   const isPlayingRecording = Boolean(playingRecordingCardId);
-  const isAudioBusy = isListening || isSpeaking || isRecording || isPlayingRecording;
+  const isAudioBusy =
+    isListening ||
+    isSpeaking ||
+    isRecording ||
+    isPlayingRecording ||
+    isVoiceFlowStarting(voiceFlow);
 
   useEffect(() => {
     const savedStudentName = localStorage.getItem(LOGIN_USER_KEY);
@@ -848,66 +860,27 @@ function Flashcards() {
   }, [cards, className, studentName]);
 
   useEffect(() => {
-    const shouldAutoPlayTts =
-      currentCard?.phase === "t2-repeat" &&
-      !autoTtsCardIdsRef.current.has(currentCard.id);
-
     if (
-      !currentCard ||
-      !hasStarted ||
-      partCheckpoint ||
-      isCompleted ||
-      isRecording ||
-      isPlayingRecording ||
-      !shouldAutoPlayTts
+      !shouldAutoStartCardVoice({
+        card: currentCard,
+        hasStarted,
+        partCheckpoint,
+        isCompleted,
+        isLoading,
+        isRecording,
+        isPlayingRecording,
+        startedCardIds: autoVoiceCardIdsRef.current,
+      })
     ) {
       return;
     }
 
-    autoTtsCardIdsRef.current.add(currentCard.id);
-    pendingInitialTtsCardIdRef.current = currentCard.id;
-    setIsSpeaking(true);
-    speakEnglish(
-      currentCard.english,
-      () => setStatusMessage("TTS가 지원되지 않아 텍스트만 보고 진행합니다."),
-      () => {
-        pendingInitialTtsCardIdRef.current = "";
-        setIsSpeaking(false);
-        window.setTimeout(() => startListening({ isAutoStart: true }), 500);
-      }
-    );
-  }, [currentCard?.id, currentCard, hasStarted, partCheckpoint, isCompleted, isRecording, isPlayingRecording]);
-
-  useEffect(() => {
-    if (
-      !currentCard ||
-      !hasStarted ||
-      partCheckpoint ||
-      isCompleted ||
-      isLoading ||
-      isListening ||
-      isSpeaking ||
-      isRecording ||
-      isPlayingRecording ||
-      currentCard.phase === "t1" ||
-      currentCard.phase === "t2-translate" ||
-      pendingInitialTtsCardIdRef.current === currentCard.id ||
-      autoSttCardIdsRef.current.has(currentCard.id)
-    ) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      startListening({ isAutoStart: true });
-    }, 700);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [currentCard?.id, currentCard, hasStarted, partCheckpoint, isCompleted, isLoading, isSpeaking, isListening, isRecording, isPlayingRecording]);
+    startAutoVoiceFlow(currentCard);
+  }, [currentCard?.id, hasStarted, partCheckpoint, isCompleted, isLoading, isRecording, isPlayingRecording]);
 
   useEffect(() => {
     return () => {
+      activeAutoVoiceCardIdRef.current = "";
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
@@ -1382,8 +1355,43 @@ function Flashcards() {
     setStatusMessage("다음 Part를 시작합니다.");
   };
 
-  const startListening = ({ isAutoStart = false } = {}) => {
-    if (!currentCard) {
+  const startAutoVoiceFlow = (card) => {
+    if (!card || autoVoiceCardIdsRef.current.has(card.id)) {
+      return;
+    }
+
+    autoVoiceCardIdsRef.current.add(card.id);
+    activeAutoVoiceCardIdRef.current = card.id;
+    setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.TTS);
+    setIsSpeaking(true);
+    speakEnglish(card.english, {
+      onStart: () => {
+        if (activeAutoVoiceCardIdRef.current === card.id) {
+          setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.TTS);
+        }
+      },
+      onUnsupported: () => {
+        if (activeAutoVoiceCardIdRef.current === card.id) {
+          setStatusMessage("TTS를 지원하지 않습니다. 잠시만 기다려주세요.");
+        }
+      },
+      onDone: () => {
+        if (activeAutoVoiceCardIdRef.current !== card.id) {
+          return;
+        }
+
+        setIsSpeaking(false);
+        setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.WAITING);
+        setStatusMessage("잠시만 기다려주세요.");
+        startListening({ isAutoStart: true, cardId: card.id });
+      },
+    });
+  };
+
+  const startListening = ({ isAutoStart = false, cardId = "" } = {}) => {
+    const card = currentCard;
+
+    if (!card || (cardId && card.id !== cardId)) {
       return;
     }
 
@@ -1393,27 +1401,38 @@ function Flashcards() {
     }
 
     if (isAutoStart) {
-      if (autoSttCardIdsRef.current.has(currentCard.id)) {
+      if (activeAutoVoiceCardIdRef.current !== card.id) {
         return;
       }
-      autoSttCardIdsRef.current.add(currentCard.id);
     }
 
     const SpeechRecognition = getRecognitionConstructor();
 
     if (!SpeechRecognition) {
       setStatusMessage("이 브라우저는 STT를 지원하지 않습니다. Chrome에서 다시 시도해 주세요.");
+      setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
+      if (isAutoStart) {
+        activeAutoVoiceCardIdRef.current = "";
+      }
       return;
     }
 
     transcriptRef.current = "";
+    recognitionErrorRef.current = "";
     const recognition = new SpeechRecognition();
     recognition.lang = "en-US";
     recognition.interimResults = true;
     recognition.continuous = false;
 
     recognition.onstart = () => {
+      if (isAutoStart && activeAutoVoiceCardIdRef.current !== card.id) {
+        recognition.abort();
+        return;
+      }
+
       playRecordingStartSound();
+      setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.LISTENING);
+      setIsListening(true);
       setStatusMessage("지금 말하세요.");
     };
 
@@ -1426,16 +1445,32 @@ function Flashcards() {
     };
 
     recognition.onerror = (event) => {
+      recognitionErrorRef.current = event.error || "unknown";
       setStatusMessage(
         event.error === "not-allowed"
           ? "마이크 권한이 없습니다. 브라우저 주소창의 권한 설정에서 마이크를 허용해 주세요."
           : "STT 인식에 실패했습니다. 다시 말하기 버튼을 눌러 주세요."
       );
       setIsListening(false);
+      setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
+      if (isAutoStart) {
+        activeAutoVoiceCardIdRef.current = "";
+      }
     };
 
     recognition.onend = () => {
       setIsListening(false);
+      recognitionRef.current = null;
+
+      if (isAutoStart && activeAutoVoiceCardIdRef.current === card.id) {
+        activeAutoVoiceCardIdRef.current = "";
+      }
+
+      if (recognitionErrorRef.current) {
+        return;
+      }
+
+      setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.IDLE);
       const spokenText = transcriptRef.current.trim();
 
       if (!spokenText) {
@@ -1443,7 +1478,7 @@ function Flashcards() {
         return;
       }
 
-      if (currentCard.phase === "t2-translate") {
+      if (card.phase === "t2-translate") {
         applySpokenCompositionAnswer(spokenText);
         return;
       }
@@ -1452,9 +1487,23 @@ function Flashcards() {
     };
 
     recognitionRef.current = recognition;
-    setIsListening(true);
-    setStatusMessage("마이크를 준비하는 중입니다. '지금 말하세요'가 뜬 뒤 말해주세요.");
-    recognition.start();
+    setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.STT_STARTING);
+    if (!isAutoStart) {
+      setStatusMessage("마이크를 준비하는 중입니다. '지금 말하세요'가 뜬 뒤 말해주세요.");
+    }
+
+    try {
+      recognition.start();
+    } catch (error) {
+      console.error("STT 시작 오류:", error);
+      recognitionRef.current = null;
+      setIsListening(false);
+      setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
+      setStatusMessage("STT를 시작하지 못했습니다. 다시 말하기 버튼을 눌러 주세요.");
+      if (isAutoStart) {
+        activeAutoVoiceCardIdRef.current = "";
+      }
+    }
   };
 
   const skipCard = () => {
@@ -1476,9 +1525,10 @@ function Flashcards() {
 
   const restartStudy = () => {
     sessionIdRef.current = `speakrank-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    autoTtsCardIdsRef.current = new Set();
-    autoSttCardIdsRef.current = new Set();
-    pendingInitialTtsCardIdRef.current = "";
+    autoVoiceCardIdsRef.current = new Set();
+    activeAutoVoiceCardIdRef.current = "";
+    recognitionErrorRef.current = "";
+    setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.IDLE);
     setCards((previousCards) =>
       previousCards.map((card) => ({
         ...card,
@@ -1971,11 +2021,11 @@ function Flashcards() {
                     return;
                   }
                   setIsSpeaking(true);
-                  speakEnglish(
-                    currentCard.english,
-                    () => setStatusMessage("TTS가 지원되지 않아 텍스트만 보고 진행합니다."),
-                    () => setIsSpeaking(false)
-                  );
+                  speakEnglish(currentCard.english, {
+                    onStart: () => setIsSpeaking(true),
+                    onUnsupported: () => setStatusMessage("TTS가 지원되지 않아 텍스트만 보고 진행합니다."),
+                    onDone: () => setIsSpeaking(false),
+                  });
                 }}
                 disabled={!currentCard || isAudioBusy}
               >
@@ -2007,7 +2057,7 @@ function Flashcards() {
           </button>
         </div>
 
-        <p className="flashcard-status">{statusMessage}</p>
+        <p className="flashcard-status" role="status" aria-live="polite">{statusMessage}</p>
 
         {currentCard && (
           <div className="flashcard-feedback">
