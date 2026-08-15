@@ -2,7 +2,8 @@ param(
   [string]$Account = "summer0701",
   [string]$RemoteName = "origin",
   [switch]$SkipRemoteCheck,
-  [switch]$KeepProxy
+  [switch]$KeepProxy,
+  [switch]$ResetStoredAccount
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +50,13 @@ Write-Host "  account = $Account"
 Write-Host "  remote  = $remoteUrl"
 Write-Host ""
 Write-Host "브라우저에서 '$Account' 계정으로 로그인하고 권한을 승인하세요."
+
+# GitHub CLI에 같은 계정의 만료된 토큰이 남아 있으면 새 웹 인증이
+# 해당 토큰을 재사용할 수 있습니다. 요청했을 때 해당 계정만 제거합니다.
+if ($ResetStoredAccount) {
+  Write-Host "'$Account'의 저장된 GitHub CLI 토큰을 제거합니다."
+  gh auth logout --hostname github.com --user $Account 2>$null
+}
 
 # 기존에 저장된 토큰이 만료된 경우에도 새 웹 인증을 시작합니다.
 gh auth login --hostname github.com --git-protocol https --web
