@@ -1,7 +1,8 @@
 param(
   [string]$Account = "summer0701",
   [string]$RemoteName = "origin",
-  [switch]$SkipRemoteCheck
+  [switch]$SkipRemoteCheck,
+  [switch]$KeepProxy
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,9 +13,31 @@ function Test-CommandExists {
   return $null -ne (Get-Command $CommandName -ErrorAction SilentlyContinue)
 }
 
+function Clear-InvalidLoopbackProxy {
+  if ($KeepProxy) {
+    return
+  }
+
+  $clearedProxyVariables = @()
+  foreach ($proxyVariable in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")) {
+    $proxyValue = [Environment]::GetEnvironmentVariable($proxyVariable, "Process")
+
+    if ($proxyValue -match "^https?://(127\.0\.0\.1|localhost):9/?$") {
+      Remove-Item "Env:$proxyVariable"
+      $clearedProxyVariables += $proxyVariable
+    }
+  }
+
+  if ($clearedProxyVariables.Count -gt 0) {
+    Write-Host "동작하지 않는 로컬 프록시를 이번 로그인 과정에서만 해제했습니다: $($clearedProxyVariables -join ', ')"
+  }
+}
+
 if (-not (Test-CommandExists -CommandName "gh")) {
   throw "GitHub CLI(gh)를 찾을 수 없습니다. https://cli.github.com/ 에서 설치한 뒤 다시 실행하세요."
 }
+
+Clear-InvalidLoopbackProxy
 
 $remoteUrl = git remote get-url $RemoteName 2>$null
 if (-not $remoteUrl) {

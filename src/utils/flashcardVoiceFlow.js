@@ -18,6 +18,33 @@ export const isVoiceFlowStarting = (flowState) =>
     FLASHCARD_VOICE_FLOW_STATES.STT_STARTING,
   ].includes(flowState);
 
+export const createAutoVoiceCallbacks = ({
+  isActive,
+  onTtsStarted,
+  onTtsUnsupported,
+  onTtsFinished,
+  onStartStt,
+}) => ({
+  onStart: () => {
+    if (isActive()) {
+      onTtsStarted();
+    }
+  },
+  onUnsupported: () => {
+    if (isActive()) {
+      onTtsUnsupported();
+    }
+  },
+  onDone: () => {
+    if (!isActive()) {
+      return;
+    }
+
+    onTtsFinished();
+    onStartStt();
+  },
+});
+
 export const shouldAutoStartCardVoice = ({
   card,
   hasStarted,

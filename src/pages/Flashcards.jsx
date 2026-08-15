@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  createAutoVoiceCallbacks,
   FLASHCARD_VOICE_FLOW_STATES,
   isVoiceFlowStarting,
   shouldAutoStartCardVoice,
@@ -722,6 +723,7 @@ function Flashcards() {
   const autoVoiceCardIdsRef = useRef(new Set());
   const activeAutoVoiceCardIdRef = useRef("");
   const recognitionErrorRef = useRef("");
+  const isMountedRef = useRef(true);
   const mediaRecorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const recordingStreamRef = useRef(null);
@@ -880,9 +882,12 @@ function Flashcards() {
 
   useEffect(() => {
     return () => {
+      isMountedRef.current = false;
       activeAutoVoiceCardIdRef.current = "";
+      recognitionErrorRef.current = "aborted";
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        recognitionRef.current.abort();
+        recognitionRef.current = null;
       }
       if (window.speechSynthesis) {
         window.speechSynthesis.cancel();
@@ -1364,28 +1369,28 @@ function Flashcards() {
     activeAutoVoiceCardIdRef.current = card.id;
     setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.TTS);
     setIsSpeaking(true);
-    speakEnglish(card.english, {
-      onStart: () => {
-        if (activeAutoVoiceCardIdRef.current === card.id) {
+    speakEnglish(card.english, createAutoVoiceCallbacks({
+      isActive: () =>
+        isMountedRef.current && activeAutoVoiceCardIdRef.current === card.id,
+      onTtsStarted: () => {
+        if (isMountedRef.current) {
           setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.TTS);
         }
       },
-      onUnsupported: () => {
-        if (activeAutoVoiceCardIdRef.current === card.id) {
+      onTtsUnsupported: () => {
+        if (isMountedRef.current) {
           setStatusMessage("TTS를 지원하지 않습니다. 잠시만 기다려주세요.");
         }
       },
-      onDone: () => {
-        if (activeAutoVoiceCardIdRef.current !== card.id) {
-          return;
-        }
-
+      onTtsFinished: () => {
         setIsSpeaking(false);
         setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.WAITING);
         setStatusMessage("잠시만 기다려주세요.");
+      },
+      onStartStt: () => {
         startListening({ isAutoStart: true, cardId: card.id });
       },
-    });
+    }));
   };
 
   const startListening = ({ isAutoStart = false, cardId = "" } = {}) => {
@@ -1425,6 +1430,11 @@ function Flashcards() {
     recognition.continuous = false;
 
     recognition.onstart = () => {
+      if (!isMountedRef.current) {
+        recognition.abort();
+        return;
+      }
+
       if (isAutoStart && activeAutoVoiceCardIdRef.current !== card.id) {
         recognition.abort();
         return;
@@ -1445,6 +1455,10 @@ function Flashcards() {
     };
 
     recognition.onerror = (event) => {
+      if (!isMountedRef.current) {
+        return;
+      }
+
       recognitionErrorRef.current = event.error || "unknown";
       setStatusMessage(
         event.error === "not-allowed"
@@ -1459,6 +1473,10 @@ function Flashcards() {
     };
 
     recognition.onend = () => {
+      if (!isMountedRef.current) {
+        return;
+      }
+
       setIsListening(false);
       recognitionRef.current = null;
 
@@ -1524,6 +1542,15 @@ function Flashcards() {
   };
 
   const restartStudy = () => {
+    activeAutoVoiceCardIdRef.current = "";
+    recognitionErrorRef.current = "aborted";
+    if (recognitionRef.current) {
+      recognitionRef.current.abort();
+      recognitionRef.current = null;
+    }
+    window.speechSynthesis?.cancel();
+    setIsListening(false);
+    setIsSpeaking(false);
     sessionIdRef.current = `speakrank-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     autoVoiceCardIdsRef.current = new Set();
     activeAutoVoiceCardIdRef.current = "";

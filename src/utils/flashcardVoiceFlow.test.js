@@ -1,4 +1,5 @@
 import {
+  createAutoVoiceCallbacks,
   FLASHCARD_VOICE_FLOW_STATES,
   isAutoVoicePhase,
   isVoiceFlowStarting,
@@ -36,5 +37,26 @@ describe("flashcard voice flow", () => {
     expect(shouldAutoStartCardVoice(base)).toBe(true);
     startedCardIds.add(card.id);
     expect(shouldAutoStartCardVoice(base)).toBe(false);
+  });
+
+  it("starts STT only after TTS completes and the waiting message is set", () => {
+    const events = [];
+    let active = true;
+    const callbacks = createAutoVoiceCallbacks({
+      isActive: () => active,
+      onTtsStarted: () => events.push("tts"),
+      onTtsUnsupported: () => events.push("tts-unsupported"),
+      onTtsFinished: () => events.push("waiting"),
+      onStartStt: () => events.push("stt-starting"),
+    });
+
+    callbacks.onStart();
+    callbacks.onDone();
+
+    expect(events).toEqual(["tts", "waiting", "stt-starting"]);
+
+    active = false;
+    callbacks.onDone();
+    expect(events).toEqual(["tts", "waiting", "stt-starting"]);
   });
 });
