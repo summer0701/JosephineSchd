@@ -159,11 +159,21 @@ export async function withDeadline(task, ms, message) {
 export async function submitAttempt(params, onEvent) {
   const controller = new AbortController();
   const { signal } = controller;
-  const timeout = "응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요.";
+  const timeout = {
+    sending: "서버가 답변을 받았는지 확인하지 못했어요.",
+    received: "서버가 답변을 받았지만 음성 인식을 준비하는 데 시간이 오래 걸려요.",
+    recognizing: "음성 인식 서버에서 아직 영어 문장을 받지 못했어요.",
+    saving_transcript: "음성 인식은 끝났지만 영어 문장을 저장하는 데 시간이 오래 걸려요.",
+    transcript: "영어 문장은 저장됐지만 피드백 응답이 늦어지고 있어요.",
+    feedback: "피드백이 끝까지 도착하지 않았어요.",
+    saving: "점수와 피드백을 저장하는 데 시간이 오래 걸려요.",
+    saved: "결과는 저장됐지만 화면에 불러오지 못했어요.",
+  };
+  let stage = "sending";
   let deadline, feedbackDeadline, check;
   try {
     return await new Promise((resolve, reject) => {
-      const expire = () => reject(Error(timeout));
+      const expire = () => reject(Error(`${timeout[stage]} 잠시 후 다시 시도해 주세요.`));
       deadline = setTimeout(expire, 60000);
       // A saved attempt can be available even if the final stream event is lost.
       async function checkSaved() {
@@ -181,6 +191,7 @@ export async function submitAttempt(params, onEvent) {
         if (!signal.aborted) check = setTimeout(checkSaved, 8000);
       }
       api("attempt", params, "student", (part) => {
+        if (Object.hasOwn(timeout, part.type)) stage = part.type;
         if (part.type === "transcript" && check === undefined) {
           check = setTimeout(checkSaved, 12000);
           // Allow for the server's 24-second evaluation timeout and saving.

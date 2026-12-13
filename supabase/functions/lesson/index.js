@@ -214,6 +214,7 @@ export async function dispatch(req, emit) {
   const raw = await req.text();
   ensure(raw.length < 1400000);
   const b = JSON.parse(raw);
+  if (b.action === "attempt") emit?.({ type: "received" });
   if (b.action === "login") return login(b);
   if (b.action === "cards") return { csv: cards(await sheet()) };
   if (b.action === "link") {

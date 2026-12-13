@@ -168,7 +168,7 @@ async function providerFetch(provider, url, options) {
   if (!r.ok) throw Error();
   return r;
 }
-export async function transcribe(encoded) {
+export async function transcribe(encoded, emit) {
   let data, ms;
   try {
     data = decodeBase64(encoded);
@@ -182,16 +182,23 @@ export async function transcribe(encoded) {
   body.set("file", new Blob([data], { type: "audio/wav" }), "answer.wav");
   body.set("model", "whisper-large-v3-turbo");
   body.set("language", "en");
-  const res = await providerFetch(
-    "groq",
-    "https://api.groq.com/openai/v1/audio/transcriptions",
-    {
-      method: "POST",
-      headers: { Authorization: "Bearer " + env("GROQ_API_KEY") },
-      body,
-    },
-  );
-  const text = (await res.json()).text?.trim();
+  emit?.({ type: "recognizing" });
+  let text;
+  try {
+    const res = await providerFetch(
+      "groq",
+      "https://api.groq.com/openai/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + env("GROQ_API_KEY") },
+        body,
+      },
+    );
+    text = (await res.json()).text?.trim();
+  } catch (error) {
+    if (error instanceof Notice) throw error;
+    throw new Notice("음성 인식 서버에서 응답을 받지 못했어요. 녹음을 다시 보내 주세요.");
+  }
   ensure(text && /[a-z]/i.test(text), "다시 영어로 말해 주세요.");
   return { text: text.slice(0, 700), ms };
 }

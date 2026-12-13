@@ -167,7 +167,7 @@ Deno.test({
         throw Error("unexpected request");
       };
       let device;
-      const send = (action, params = {}) =>
+      const send = (action, params = {}, emit) =>
         dispatch(
           new Request("https://mock", {
             method: "POST",
@@ -177,6 +177,7 @@ Deno.test({
             },
             body: JSON.stringify({ action, cls, name: "Kim", ...params }),
           }),
+          emit,
         );
       const names = ["Kim", "Lee", "Park", "Choi", "Han", "Jin", "Shin", "Yu"];
       const { issued } = await send("invite", { names });
@@ -263,18 +264,22 @@ Deno.test({
       ])
         v.setUint16(i, n, true);
       bytes.fill(3, 44);
-      const attempt = (number) =>
+      const attempt = (number, emit) =>
         send("attempt", {
           number,
           key,
           assignment,
           request: crypto.randomUUID(),
           wav: encodeBase64(bytes),
-        });
+        }, emit);
       await assert.rejects(() =>
         send("audio", { answer: true, key, assignment }),
       );
-      await attempt(1);
+      const stages = [];
+      await attempt(1, ({ type }) => stages.push(type));
+      assert.deepEqual(stages, [
+        "received", "recognizing", "saving_transcript", "transcript", "saving", "saved",
+      ]);
       await attempt(1);
       assert.equal(stt, 1);
       await assert.rejects(() => send("reveal", { key, assignment }));

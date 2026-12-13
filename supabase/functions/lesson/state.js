@@ -121,9 +121,15 @@ async function attempt(s, a, w, q, prior, b, emit) {
   let transcript = locked.transcript;
   try {
     if (!transcript) {
-      const { text, ms } = await transcribe(b.wav);
+      const { text, ms } = await transcribe(b.wav, emit);
+      emit?.({ type: "saving_transcript" });
+      try {
+        const rows = await db`update apps.conversation_attempts set transcript=${text},duration_ms=${ms} where request_id=${b.request} returning request_id`;
+        ensure(rows.length);
+      } catch {
+        throw new Notice("인식한 문장을 저장하지 못했어요. 녹음을 다시 보내 주세요.");
+      }
       transcript = text;
-      await db`update apps.conversation_attempts set transcript=${text},duration_ms=${ms} where request_id=${b.request}`;
     }
     emit?.({ type: "transcript", text: transcript });
     const result =

@@ -249,6 +249,12 @@ export function LessonStats({ records }) {
     </div>
   );
 }
+const submissionProgress = {
+  received: "서버가 답변을 받아 처리 준비 중이에요",
+  recognizing: "음성 인식 서버가 영어 문장을 확인하고 있어요",
+  saving_transcript: "인식한 영어 문장을 저장하고 있어요",
+};
+
 function FeedbackProgress({ type, repeat }) {
   const [step, message] = {
     transcript: [2, repeat ? "따라 말한 내용을 확인하고 있어요" : "문법과 표현을 살펴보고 있어요"],
@@ -392,7 +398,7 @@ export function Conversation() {
           setRetryClip(blob);
           throw Error("녹음을 변환하지 못했어요. 다시 보내거나 새로 녹음해 주세요.");
         }
-        wait("말한 내용을 확인하고 있어요");
+        wait("녹음을 보내고 서버 응답을 기다리고 있어요");
       }
       let d;
       // The server saves the transcript before streaming feedback.
@@ -401,6 +407,10 @@ export function Conversation() {
         d = await submitAttempt(
           { ...params(), number: answers.length + 1, request: crypto.randomUUID(), wav },
           (part) => {
+            if (Object.hasOwn(submissionProgress, part.type)) {
+              wait(submissionProgress[part.type]);
+              return;
+            }
             if (part.type === "transcript") hasTranscript = true;
             setLive((old) => ({ ...old, ...part, failed: false }));
           },
@@ -742,7 +752,7 @@ export function Conversation() {
           </>
         )}
         <p role="status">
-          {live && !live.failed ? "" : busy || msg}
+          {live?.text && !live.failed ? "" : busy || msg}
         </p>
       </div>
     </main>

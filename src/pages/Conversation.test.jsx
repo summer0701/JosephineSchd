@@ -60,6 +60,15 @@ test("second transcript and feedback stay visible through interruption, retry an
     await act(async () => root.render(<Conversation />));
     await click("이어하기");
     await click("피드백 다시 받기");
+    for (const [type, message] of [
+      ["received", "서버가 답변을 받아 처리 준비 중이에요"],
+      ["recognizing", "음성 인식 서버가 영어 문장을 확인하고 있어요"],
+      ["saving_transcript", "인식한 영어 문장을 저장하고 있어요"],
+    ]) {
+      await act(async () => emit({ type }));
+      expect(host.querySelector('[role="status"]').textContent).toContain(message);
+      expect(host.querySelectorAll(".mine")).toHaveLength(1);
+    }
     await act(async () => emit({ type: "transcript", text: second.transcript }));
     const answer = host.querySelectorAll(".mine")[1];
     expect(answer.querySelector('[lang="en"]').textContent).toBe(second.transcript);

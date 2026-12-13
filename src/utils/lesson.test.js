@@ -38,7 +38,12 @@ test("converts a recording to mono 16 kHz WAV without opening audio output", asy
   expect(wav.length).toBe(364);
 });
 
-test.each([true, false])("stalled feedback recovers only the matching saved attempt (match=%s)", async (match) => {
+test.each([
+  ["transcript", true],
+  ["transcript", false],
+  ["recognizing", false],
+  ["saving_transcript", false],
+])("recovers the matching saved attempt or reports the last stage (%s, match=%s)", async (stage, match) => {
   const env = process.env;
   const { deviceKey } = require("./loginSession");
   const originalFetch = global.fetch;
@@ -62,7 +67,7 @@ test.each([true, false])("stalled feedback recovers only the matching saved atte
       headers: { get: () => "application/x-ndjson" },
       body: new ReadableStream({
         start(controller) {
-          controller.enqueue(Buffer.from('{"type":"transcript","text":"Hello"}\n'));
+          controller.enqueue(Buffer.from(JSON.stringify({ type: stage, text: "Hello" }) + "\n"));
         },
       }),
     }).mockResolvedValue({ ok: true, json: async () => saved });
@@ -70,14 +75,22 @@ test.each([true, false])("stalled feedback recovers only the matching saved atte
     const transcript = new Promise((resolve) => { received = resolve; });
     const result = submitAttempt({ assignment: "a", key: "q", number: 2 }, received);
     await transcript;
-    jest.advanceTimersByTime(12000);
-    expect(JSON.parse(global.fetch.mock.calls[1][1].body).action).toBe("start");
-    if (match) {
-      await expect(result).resolves.toEqual(saved);
+    if (stage === "transcript") {
+      jest.advanceTimersByTime(12000);
+      expect(JSON.parse(global.fetch.mock.calls[1][1].body).action).toBe("start");
+      if (match) {
+        await expect(result).resolves.toEqual(saved);
+      } else {
+        await new Promise((resolve) => jest.requireActual("timers").setImmediate(resolve));
+        jest.advanceTimersByTime(20000);
+        await expect(result).rejects.toThrow("응답이 늦어지고 있어요");
+      }
     } else {
-      await new Promise((resolve) => jest.requireActual("timers").setImmediate(resolve));
-      jest.advanceTimersByTime(20000);
-      await expect(result).rejects.toThrow("응답이 늦어지고 있어요");
+      jest.advanceTimersByTime(60000);
+      await expect(result).rejects.toThrow(stage === "recognizing"
+        ? "음성 인식 서버에서 아직 영어 문장을 받지 못했어요."
+        : "영어 문장을 저장하는 데 시간이 오래 걸려요.");
+      expect(global.fetch).toHaveBeenCalledTimes(1);
     }
     expect(global.fetch.mock.calls[0][1].signal.aborted).toBe(true);
     expect(jest.getTimerCount()).toBe(0);
