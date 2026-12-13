@@ -1,0 +1,341 @@
+.lesson {
+  --ink: #142451;
+  --violet: #6739ed;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 30% 5%, #e1e6ff, transparent 60%), #f5f7ff;
+  color: var(--ink);
+  padding: 24px 16px 48px;
+  font:
+    500 16px/1.55 "Pretendard",
+    "Malgun Gothic",
+    sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.lesson-wrap,
+.lesson .lesson-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.lesson-wrap {
+  max-width: 540px;
+  margin: auto;
+}
+.lesson-inline {
+  min-height: auto;
+  border-radius: 24px;
+  margin-bottom: 18px;
+}
+.lesson .wide {
+  max-width: 1140px;
+}
+.lesson h1,
+.lesson h2,
+.lesson h3,
+.lesson p {
+  margin: 0;
+  color: inherit;
+  line-height: 1.45;
+  letter-spacing: -0.04em;
+  text-align: left;
+}
+.lesson h1 {
+  font-size: clamp(19px, 5.1vw, 26px);
+}
+.lesson h2 {
+  font-size: clamp(18px, 4.8vw, 25px);
+}
+.lesson p {
+  margin-top: 5px;
+  white-space: pre-line;
+}
+.lesson a,
+.lesson summary {
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  font-weight: 750;
+}
+.lesson-head,
+.lesson fieldset,
+.lesson .tools,
+.lesson .week-strip {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+}
+.lesson-head {
+  min-height: 54px;
+  padding: 0 4px;
+}
+.lesson-head h1 {
+  margin-right: auto;
+}
+.lesson-head details {
+  position: relative;
+  z-index: 3;
+}
+.lesson-head details div {
+  position: absolute;
+  right: 0;
+  top: 105%;
+  display: grid;
+  gap: 14px;
+  min-width: 160px;
+  padding: 20px;
+  background: white;
+  border-radius: 18px;
+  box-shadow: 0 6px 30px #29317b26;
+}
+.lesson .brand-book {
+  display: inline-grid;
+  background: #5363f3;
+  border-radius: 11px;
+  color: white;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+.lesson button,
+.lesson-head > a,
+.lesson-head summary,
+.lesson-head > b,
+.lesson select,
+.lesson input,
+.lesson textarea {
+  font: inherit;
+  font-weight: 650;
+  color: var(--ink);
+  padding: 10px 15px;
+  border-radius: 20px;
+  background: white;
+  border: 1px solid #e1e6fa;
+  box-shadow: 0 4px 10px #2830ab10;
+  min-height: 44px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.lesson input,
+.lesson textarea {
+  cursor: text;
+  border-radius: 12px;
+  font-weight: 500;
+}
+.lesson textarea {
+  width: 100%;
+}
+.lesson-head > a {
+  font-size: 32px;
+  line-height: 20px;
+}
+.lesson .primary {
+  background: linear-gradient(135deg, #9874ff, #5021e5);
+  color: white;
+  box-shadow: 0 6px 14px #7544f62e;
+}
+.lesson button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lesson .paper,
+.lesson .path,
+.lesson .welcome {
+  border-radius: 26px;
+  padding: 20px;
+  border: 2px solid #fff;
+  background: #fff;
+  box-shadow: 0 7px 17px #404fa416;
+}
+.lesson .path,
+.lesson .welcome {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 4px;
+  min-height: 128px;
+  position: relative;
+}
+.lesson .path:hover {
+  transform: translateY(-2px);
+}
+.lesson .welcome {
+  background: linear-gradient(120deg, #dce7ff, #b4c2ff);
+  border: none;
+}
+.lesson .welcome div {
+  background: #ffffffde;
+  border-radius: 24px;
+  padding: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.lesson .path div {
+  flex: 1;
+  min-width: 0;
+}
+.lesson .path p,
+.lesson .welcome p {
+  font-weight: 500;
+  color: #354568;
+}
+.lesson .path span {
+  background: #ffffff99;
+  border-radius: 100%;
+  width: 34px;
+  height: 34px;
+  line-height: 28px;
+  text-align: center;
+  font-size: 30px;
+}
+.lesson .path0 {
+  background: linear-gradient(140deg, #fff, #ffedbe);
+}
+.lesson .path1 {
+  background: linear-gradient(145deg, #fff, #c5e9ff);
+}
+.lesson .path2 {
+  background: linear-gradient(145deg, #fff, #e4d6ff);
+}
+.lesson-art {
+  width: 34%;
+  aspect-ratio: 1;
+  background: 0 0/200% 200% no-repeat;
+  display: block;
+  flex-shrink: 0;
+}
+.lesson .art1 {
+  background-position: 100% 0;
+}
+.lesson .art2 {
+  background-position: 0 100%;
+}
+.lesson .art3 {
+  background-position: 100% 100%;
+}
+.lesson .week-strip {
+  padding: 15px 22px;
+}
+.lesson small {
+  display: block;
+  color: #56638a;
+  font-size: 14px;
+}
+.lesson progress {
+  display: block;
+  width: 100%;
+  height: 12px;
+  accent-color: var(--violet);
+  margin: 6px 0;
+}
+.lesson .center,
+.lesson .center p,
+.lesson .center h2 {
+  text-align: center;
+}
+.lesson .center > * {
+  display: block;
+  margin: 12px auto;
+}
+.lesson .mine {
+  background: #f1ebff;
+  margin-left: 13%;
+}
+.lesson .coach {
+  margin-right: 8%;
+}
+.lesson .upgrade {
+  margin-top: 10px;
+  background: #f2efff;
+  border-radius: 14px;
+  padding: 12px;
+}
+.lesson .coach b,
+.lesson .notice {
+  color: #6333ca;
+}
+.lesson .correct {
+  background: #d6f9e6;
+  color: #095b40;
+}
+.lesson .mic {
+  border-radius: 50%;
+  height: 84px;
+  width: 84px;
+  padding: 0;
+}
+.lesson audio {
+  max-width: 100%;
+  align-self: flex-end;
+}
+.lesson .tools {
+  justify-content: flex-start;
+  margin: 8px 0;
+}
+.lesson fieldset.lesson-form {
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+.lesson .table-scroll {
+  overflow: auto;
+}
+.lesson table {
+  border-collapse: collapse;
+  width: 100%;
+  white-space: nowrap;
+}
+.lesson td,
+.lesson th {
+  text-align: left;
+  padding: 10px;
+  border-bottom: 1px solid #e5eafb;
+}
+.lesson th {
+  background: #eef2ff;
+}
+.lesson .notice:not(:empty) {
+  position: sticky;
+  top: 8px;
+  background: #fff4d8;
+  border-radius: 12px;
+  padding: 12px;
+  z-index: 1;
+}
+@media (max-width: 480px) {
+  .lesson {
+    font-size: 14px;
+    padding: 14px 12px 32px;
+  }
+  .lesson .paper {
+    padding: 14px;
+  }
+  .lesson .path,
+  .lesson .welcome {
+    gap: 6px;
+    min-height: 112px;
+    padding-right: 10px;
+  }
+  .lesson button,
+  .lesson select,
+  .lesson-head summary {
+    padding: 9px 11px;
+  }
+  .lesson-wrap {
+    gap: 13px;
+  }
+  .lesson .lesson-art {
+    width: 31%;
+  }
+  .lesson .path span {
+    width: 25px;
+    height: 25px;
+    line-height: 21px;
+  }
+}

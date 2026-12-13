@@ -129,7 +129,7 @@ function Login() {
   const navigate = useNavigate();
 
   if (hasValidLoginSession()) {
-    return <Navigate to="/flashcards" replace />;
+    return <Navigate to="/home" replace />;
   }
 
   const handleSubmit = async (event) => {
@@ -149,7 +149,7 @@ function Login() {
       }
 
       saveLoginSession(matchedUser.name, matchedUser.className);
-      navigate("/flashcards");
+      navigate("/home");
     } catch (error) {
       console.error("로그인 오류:", error);
       setErrorMessage("로그인 정보를 확인할 수 없습니다. 잠시 후 다시 시도해주세요.");

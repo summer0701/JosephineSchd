@@ -4,6 +4,8 @@ export const LOGIN_EXPIRES_AT_KEY = "josephineLoginExpiresAt";
 export const LOGIN_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const clearLoginSession = () => {
+  sessionStorage.removeItem("lesson.student");
+  sessionStorage.removeItem("lesson.teacher");
   localStorage.removeItem(LOGIN_USER_KEY);
   localStorage.removeItem(LOGIN_CLASS_KEY);
   localStorage.removeItem(LOGIN_EXPIRES_AT_KEY);

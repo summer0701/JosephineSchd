@@ -12,6 +12,8 @@ import Flashcards from "./pages/Flashcards";
 import GrowthStats from "./pages/GrowthStats";
 import { hasValidLoginSession } from "./utils/loginSession";
 import "./App.css";
+import {Homework,Conversation} from "./pages/Conversation";
+import "./styles/lesson.css";
 
 function ProtectedLayout() {
   const isLoggedIn = hasValidLoginSession();
@@ -22,9 +24,10 @@ function ProtectedLayout() {
   }
 
   if (location.pathname === "/home") {
-    return <Navigate to="/flashcards" replace />;
+    return <Homework />;
   }
 
+  if(location.pathname === "/conversation") return <Conversation />;
   if (location.pathname === "/flashcards") {
     return (
       <>
@@ -62,12 +65,11 @@ function ProtectedLayout() {
       <Navigation />
 
       <Routes>
-        <Route path="home" element={<Home />} />
+        <Route path="schedule" element={<Home />} />
         <Route path="demo-lecture" element={<DemoLecture />} />
         <Route path="materials" element={<Materials />} />
         <Route path="growth-stats" element={<GrowthStats />} />
         <Route path="schedule/:scheduleIndex" element={<ScheduleDetail />} />
-        <Route path="admin" element={<Admin />} />
       </Routes>
     </div>
   );
@@ -79,6 +81,7 @@ function App() {
       <KakaoBrowserPrompt />
       <Routes>
         <Route path="/" element={<Login />} />
+        <Route path="/admin" element={<Admin />} />
         <Route path="/*" element={<ProtectedLayout />} />
       </Routes>
     </Router>

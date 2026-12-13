@@ -1,0 +1,4 @@
+project_id = "josephine-schd"
+[functions.lesson]
+verify_jwt = false
+entrypoint = "./functions/lesson/index.js"

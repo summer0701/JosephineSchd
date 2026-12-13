@@ -1,0 +1,9 @@
+{
+  "nodeModulesDir": "none",
+  "imports": {
+    "papaparse": "npm:papaparse@5.5.3",
+    "postgres": "npm:postgres@3.4.7",
+    "jose": "npm:jose@6.1.0",
+    "@std/encoding/base64": "jsr:@std/encoding@1/base64"
+  }
+}

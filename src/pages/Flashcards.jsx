@@ -1,3 +1,4 @@
+import { api } from "../utils/lesson";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -503,13 +504,19 @@ const speakEnglish = (text, { onUnsupported, onStart, onDone }) => {
 
 const fetchFlashcards = async (className) => {
   const url = `https://docs.google.com/spreadsheets/d/${FLASHCARD_SHEET_ID}/gviz/tq?tqx=out:csv&gid=0`;
+  if(process.env.REACT_APP_PRIVATE_CARDS === "true"){
+    return mapCards((await api("cards")).csv, className);
+  }
   const response = await fetch(url);
 
   if (!response.ok) {
     throw new Error("플래시카드 데이터를 불러오지 못했습니다.");
   }
 
-  const rows = parseCsv(await response.text());
+  return mapCards(await response.text(),className);
+};
+const mapCards = (csv,className) => {
+  const rows = parseCsv(csv);
   if (rows.length === 0) {
     return [];
   }

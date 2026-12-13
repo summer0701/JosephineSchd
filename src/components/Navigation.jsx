@@ -149,7 +149,7 @@ function Navigation() {
     <nav className="navbar">
       <div className="nav-container">
         <div className="nav-brand">
-          <Link to="/flashcards" className="nav-logo">
+          <Link to="/home" className="nav-logo">
             🌸 조세핀의 다락방
           </Link>
           <a

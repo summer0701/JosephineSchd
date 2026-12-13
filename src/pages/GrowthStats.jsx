@@ -1,3 +1,4 @@
+import {LessonStats} from "./Conversation";
 import React, { useEffect, useMemo, useState } from "react";
 
 const LOGIN_USER_KEY = "josephineLoginUser";
@@ -389,6 +390,7 @@ function GrowthStats() {
 
   return (
     <main className="growth-page">
+      <LessonStats />
       <section className="growth-header">
         <div>
           <h2>나의 성장 통계</h2>

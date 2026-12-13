@@ -1,152 +1,434 @@
-import React, { useState } from "react";
-
-function Admin() {
-  const [password, setPassword] = useState("");
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [error, setError] = useState("");
-
-  const ADMIN_PASSWORD = "joseph1234";
-
-  const handleLogin = (e) => {
-    e.preventDefault();
-    if (password === ADMIN_PASSWORD) {
-      setIsLoggedIn(true);
-      setError("");
-      setPassword("");
-    } else {
-      setError("비밀번호가 올바르지 않습니다.");
-      setPassword("");
-    }
-  };
-
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setPassword("");
-  };
-
-  if (!isLoggedIn) {
-    return (
-      <main className="main-content">
-        <div className="page-header">
-          <h2>🔐 관리자 페이지</h2>
-          <p>관리자 비밀번호를 입력하세요.</p>
-        </div>
-
-        <div className="admin-login">
-          <form onSubmit={handleLogin} className="login-form">
-            <div className="form-group">
-              <label htmlFor="password">비밀번호</label>
-              <input
-                type="password"
-                id="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="비밀번호를 입력하세요"
-                autoFocus
-              />
-            </div>
-
-            {error && <div className="error-message">{error}</div>}
-
-            <button type="submit" className="submit-btn">
-              로그인
-            </button>
-          </form>
-        </div>
-
-        <footer className="footer">
-          <p>✨ 매 순간을 소중히 ✨</p>
-        </footer>
-      </main>
-    );
-  }
-
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import LegacyDashboard from "./LegacyDashboard";
+import { SignIn, Weeks } from "./Conversation";
+import { api, forget, logged, week } from "../utils/lesson";
+const labels = {
+  past_tense: "과거형",
+  agreement: "수 일치",
+  word_order: "어순",
+  article: "관사",
+  preposition: "전치사",
+  vocabulary: "어휘",
+  incomplete: "문장 완성",
+  off_topic: "질문 이해",
+};
+const counts = (m) =>
+  Object.entries(m)
+    .map(([tag, ids]) => labels[tag] + " " + ids.length + "개")
+    .join(", ") || "—";
+const rate = ([a, b]) => (b ? Math.round((a * 100) / b) + "%" : "—");
+const status = (s) =>
+  !s.total
+    ? "미배정"
+    : !s.first[1]
+      ? "미제출"
+      : s.done === s.total
+        ? "완료"
+        : "진행 중";
+const request = (action, data) => api(action, data, "teacher");
+function Detail({ row, w, run, copy, cls }) {
+  const { parent: p, summary: s, id, key } = row;
+  const [student, setStudent] = useState(row.edit || s.feedback);
+  const [body, setBody] = useState(p?.edited_ko || p?.draft_ko || "");
+  const saved = p?.edited_ko || p?.draft_ko;
   return (
-    <main className="main-content">
-      <div className="page-header">
-        <h2>🔐 관리자 페이지</h2>
-        <button onClick={handleLogout} className="logout-btn">
-          로그아웃
+    <section className="paper lesson-form">
+      <h2>
+        {row.name} · {cls} · {w} 주
+      </h2>
+      <p>
+        스스로 고침　{counts(s.fixed)}　두 번 모두 어려움　
+        {counts(s.persistent)}
+      </p>
+      <details>
+        <summary>문항별 답변과 피드백</summary>
+        {row.questions.map((q) => (
+          <article className="paper" key={q.question_id}>
+            <b>{q.english}</b>
+            {row.attempts
+              .filter((x) => x.question_id === q.question_id)
+              .map((a) => (
+                <p key={a.attempt_no}>
+                  {a.attempt_no === 3 ? "따라 말하기" : a.attempt_no + "차"}　
+                  {a.transcript}
+                  <br />
+                  {a.result.strength_ko} {a.result.feedback_ko}{" "}
+                  {a.result.weakness_tags.map((x) => labels[x]).join(", ")}
+                  {a.result.upgrade_en && (
+                    <span>
+                      {" "}
+                      · 추천 표현 {a.result.upgrade_en} ({a.result.upgrade_ko})
+                    </span>
+                  )}
+                  {a.result.example_en && (
+                    <span>
+                      {" "}
+                      · AI 모범답안 {a.result.example_en} ({a.result.example_ko}
+                      )
+                    </span>
+                  )}
+                </p>
+              ))}
+          </article>
+        ))}
+      </details>
+      {!!s.first[1] && (
+        <>
+          <h3>학생에게 보낼 피드백</h3>
+          <textarea
+            aria-label="학생 피드백"
+            value={student}
+            onChange={(e) => setStudent(e.target.value)}
+          />
+          <div>
+            <button
+              onClick={() =>
+                run("save", { id, key, text: student, type: "student" })
+              }
+            >
+              학생용 저장
+            </button>{" "}
+            <button disabled={!student.trim()} onClick={() => copy(student)}>
+              학생 피드백 복사
+            </button>
+          </div>
+        </>
+      )}
+      <h3>학부모용 주간 리포트</h3>
+      <button onClick={() => run("generate", { id })}>최신 초안 만들기</button>
+      {p && (
+        <>
+          {p.status === "stale" && (
+            <div className="paper">
+              <b>재검토 필요</b>
+              <p>
+                {p.source_hash === key
+                  ? p.draft_ko
+                  : "학습 기록이 변경됐어요. 최신 초안을 생성해 주세요."}
+              </p>
+            </div>
+          )}
+          <textarea
+            rows="8"
+            aria-label="학부모 리포트"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+          />
+          <div>
+            <button onClick={() => run("save", { id, key, text: body })}>
+              수정 저장
+            </button>{" "}
+            <button
+              onClick={() => run("save", { id, key, text: body, review: true })}
+            >
+              검토 완료
+            </button>{" "}
+            <button
+              className="primary"
+              disabled={
+                p.status !== "reviewed" ||
+                saved !== body ||
+                p.source_hash !== key
+              }
+              onClick={() => copy(body, row)}
+            >
+              학부모용 복사
+            </button>
+          </div>
+        </>
+      )}
+      <details>
+        <summary>계정 연결 관리</summary>
+        <button
+          onClick={() => {
+            if (
+              window.confirm(
+                "기존 계정 연결을 해제하고 코드를 다시 발급할까요?",
+              )
+            )
+              run("invite", { id, name: row.name });
+          }}
+        >
+          연결 해제 후 재발급
         </button>
+      </details>
+    </section>
+  );
+}
+export default function Admin() {
+  const [auth, enter] = useState(logged("teacher")),
+    [data, set] = useState(),
+    [cls, choose] = useState(""),
+    [w, date] = useState(week()),
+    [id, pick] = useState(""),
+    [msg, say] = useState(""),
+    [busy, wait] = useState(false),
+    [query, search] = useState(""),
+    [filter, limit] = useState(""),
+    [fallback, manual] = useState(""),
+    [usage, meter] = useState();
+  useEffect(() => {
+    if (!auth) return;
+    let active = true;
+    set(null);
+    pick("");
+    say("");
+    manual("");
+    request("admin", { cls, week: w })
+      .then((d) => {
+        if (active) set(d);
+      })
+      .catch((e) => active && say(e.message));
+    return () => {
+      active = false;
+    };
+  }, [auth, cls, w]);
+  const group = data?.cls;
+  async function run(action, more = {}) {
+    wait(true);
+    say("");
+    manual("");
+    try {
+      const args = { cls: group, week: w };
+      const result = await request(action, { ...args, ...more });
+      if (action === "usage") {
+        meter(result);
+        return;
+      }
+      set(await request("admin", args));
+      say(
+        action === "invite"
+          ? "24시간 유효한 일회용 코드　" + result.code
+          : action === "sync"
+            ? result.total + "문항 반영 · 버전 " + result.version
+            : action === "generate"
+              ? "초안을 준비했습니다."
+              : "저장했습니다.",
+      );
+    } catch (e) {
+      say(e.message);
+    } finally {
+      wait(false);
+    }
+  }
+  async function copy(text, row) {
+    manual("");
+    if (row) {
+      try {
+        const fresh = (
+          await request("admin", { cls: group, week: w, id: row.id })
+        ).rows[0];
+        if (
+          fresh.key !== row.key ||
+          fresh.parent?.status !== "reviewed" ||
+          fresh.parent.edited_ko !== text
+        )
+          throw Error();
+      } catch {
+        say("복사 전에 최신 리포트를 다시 확인해 주세요.");
+        return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      say("복사했어요.");
+    } catch {
+      manual(text);
+      say("아래 내용을 선택해 복사해 주세요.");
+    }
+  }
+  const rows = data?.rows.filter(
+    (x) => x.name.includes(query) && (!filter || status(x.summary) === filter),
+  );
+  const row = rows?.find((x) => x.id === id);
+  return (
+    <main className="lesson">
+      <div className="lesson-wrap wide">
+        <header className="lesson-head">
+          <Link to="/">‹</Link>
+          <h1>영어회화 관리</h1>
+          {auth && (
+            <button
+              onClick={() => {
+                forget("teacher");
+                enter(false);
+                set(null);
+                manual("");
+                say("");
+                meter(null);
+              }}
+            >
+              로그아웃
+            </button>
+          )}
+        </header>
+        {!auth ? (
+          <SignIn role="teacher" onLogin={() => enter(true)} />
+        ) : (
+          <>
+            <p role="status" className="notice">
+              {busy ? "처리 중…" : msg}
+            </p>
+            {fallback && (
+              <textarea
+                readOnly
+                value={fallback}
+                onFocus={(e) => e.target.select()}
+              />
+            )}
+            {data && (
+              <fieldset disabled={busy} className="lesson-form">
+                <section className="paper lesson-form">
+                  <h2>주간 리포트</h2>
+                  <div className="tools">
+                    <Weeks value={w} change={date} />
+                    <select
+                      aria-label="반"
+                      value={group}
+                      onChange={(e) => choose(e.target.value)}
+                    >
+                      {data.classes.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="학생 검색"
+                      placeholder="학생 이름"
+                      value={query}
+                      onChange={(e) => search(e.target.value)}
+                    />
+                    <select
+                      aria-label="진행 상태"
+                      value={filter}
+                      onChange={(e) => limit(e.target.value)}
+                    >
+                      <option value="">전체 상태</option>
+                      {["미배정", "미제출", "진행 중", "완료"].map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="tools">
+                    <button disabled={w !== week()} onClick={() => run("sync")}>
+                      이번 주 자료 새로고침
+                    </button>
+                    <button className="primary" onClick={() => run("generate")}>
+                      반 전체 초안 만들기
+                    </button>
+                    <button onClick={() => run("admin")}>목록 갱신</button>
+                  </div>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {[
+                            "학생",
+                            "완료",
+                            "1차 → 2차",
+                            "스스로 고침",
+                            "남은 연습",
+                            "리포트",
+                            "상세",
+                          ].map((h) => (
+                            <th key={h}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((x) => (
+                          <tr key={x.id}>
+                            <td>
+                              {x.name}
+                              <small>{x.id.slice(0, 6)}</small>
+                            </td>
+                            <td>
+                              {x.summary.done}/{x.summary.total}{" "}
+                              {status(x.summary)}
+                            </td>
+                            <td>
+                              {rate(x.summary.first)} → {rate(x.summary.second)}
+                            </td>
+                            <td>{counts(x.summary.fixed)}</td>
+                            <td>{counts(x.summary.weak)}</td>
+                            <td>
+                              {{
+                                draft: "초안",
+                                reviewed: "검토 완료",
+                                stale: "재검토 필요",
+                              }[x.parent?.status] || "미작성"}
+                            </td>
+                            <td>
+                              <button
+                                onClick={() => {
+                                  pick(x.id);
+                                  manual("");
+                                  say("");
+                                }}
+                              >
+                                상세 · 복사
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!rows.length && <p>해당 학생이 없습니다.</p>}
+                </section>
+                {row && (
+                  <Detail
+                    key={id + row.key + row.edit + JSON.stringify(row.parent)}
+                    {...{ row, w, run, copy, cls: group }}
+                  />
+                )}
+                <details className="paper">
+                  <summary>학생 등록과 무료 사용량</summary>
+                  <form
+                    className="tools"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      run("invite", {
+                        name: new FormData(e.currentTarget).get("name"),
+                      });
+                    }}
+                  >
+                    <input
+                      name="name"
+                      required
+                      placeholder="기존 로그인 이름"
+                    />
+                    <button>학생 추가 및 코드 발급</button>
+                  </form>
+                  <button onClick={() => run("usage")}>사용량 확인</button>
+                  {usage && (
+                    <>
+                      <p>
+                        Groq 잔여량 ·{" "}
+                        {usage.groq.active ? "무료 확인" : "설정 필요"} · 분{" "}
+                        {usage.groq.remaining.GROQ_RPM}건 / 일{" "}
+                        {usage.groq.remaining.GROQ_RPD}건 · 시간{" "}
+                        {usage.groq.remaining.GROQ_ASH}초 / 일{" "}
+                        {usage.groq.remaining.GROQ_ASD}초 {usage.groq.until}
+                      </p>
+                      <p>
+                        Azure · {usage.azure.active ? "F0 확인" : "설정 필요"} ·
+                        잔여 {usage.azure.remaining.AZURE_MONTHLY_CHARS}자{" "}
+                        {usage.azure.until}
+                      </p>
+                      <p>DeepSeek 최근 30일 {usage.tokens}토큰</p>
+                    </>
+                  )}
+                </details>
+                <details>
+                  <summary>기존 대시보드 예시</summary>
+                  <LegacyDashboard />
+                </details>
+              </fieldset>
+            )}
+          </>
+        )}
       </div>
-
-      <div className="admin-dashboard">
-        <div className="admin-section">
-          <h3>📊 대시보드</h3>
-          <div className="stats-grid">
-            <div className="stat-card">
-              <div className="stat-value">15</div>
-              <div className="stat-label">사용자</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-value">8</div>
-              <div className="stat-label">강의 신청</div>
-            </div>
-            <div className="stat-card">
-              <div className="stat-value">24</div>
-              <div className="stat-label">자료</div>
-            </div>
-          </div>
-        </div>
-
-        <div className="admin-section">
-          <h3>📋 최근 신청 목록</h3>
-          <div className="admin-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>이름</th>
-                  <th>이메일</th>
-                  <th>신청날짜</th>
-                  <th>상태</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>김일민</td>
-                  <td>kim@example.com</td>
-                  <td>2024-04-12</td>
-                  <td>
-                    <span className="status pending">대기중</span>
-                  </td>
-                </tr>
-                <tr>
-                  <td>이영희</td>
-                  <td>lee@example.com</td>
-                  <td>2024-04-11</td>
-                  <td>
-                    <span className="status approved">승인됨</span>
-                  </td>
-                </tr>
-                <tr>
-                  <td>박준호</td>
-                  <td>park@example.com</td>
-                  <td>2024-04-10</td>
-                  <td>
-                    <span className="status approved">승인됨</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="admin-section">
-          <h3>⚙️ 관리 기능</h3>
-          <div className="admin-buttons">
-            <button className="admin-action-btn">👥 사용자 관리</button>
-            <button className="admin-action-btn">📝 자료 관리</button>
-            <button className="admin-action-btn">📧 메시지 관리</button>
-            <button className="admin-action-btn">⚡ 설정</button>
-          </div>
-        </div>
-      </div>
-
-      <footer className="footer">
-        <p>✨ 매 순간을 소중히 ✨</p>
-      </footer>
     </main>
   );
 }
-
-export default Admin;

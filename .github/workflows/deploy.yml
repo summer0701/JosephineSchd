@@ -33,6 +33,10 @@ jobs:
         run: npm ci
 
       - name: Build
+        env:
+          REACT_APP_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          REACT_APP_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          REACT_APP_PRIVATE_CARDS: ${{ vars.PRIVATE_CARDS }}
         run: npm run build
 
       - name: Setup Pages

@@ -1,0 +1,224 @@
+// Run only against a disposable, freshly migrated local database.
+import { strict as assert } from "node:assert";
+import { encodeBase64 } from "@std/encoding/base64";
+
+Deno.test({
+  name: "local PostgreSQL, mocked providers and Auth",
+  ignore: Deno.env.get("LESSON_TEST") !== "true",
+  fn: async () => {
+    assert.match(
+      Deno.env.get("LESSON_DATABASE_URL"),
+      /^postgres:\/\/postgres@127\.0\.0\.1:\d+\/postgres$/,
+    );
+    const { dispatch } = await import("./index.js");
+    const { db, quota } = await import("./services.js");
+    const original = globalThis.fetch;
+    try {
+      const cls = crypto.randomUUID(),
+        teacher = crypto.randomUUID(),
+        student = crypto.randomUUID();
+      for (const [k, v] of Object.entries({
+        SUPABASE_URL: "https://local.test",
+        SUPABASE_ANON_KEY: "mock",
+        GROQ_FREE_VERIFIED: "true",
+        GROQ_API_KEY: "mock",
+        DEEPSEEK_API_KEY: "mock-apps",
+        DEEP_SEEK_API_KEY: "mock-local",
+        AZURE_F0_VERIFIED: "true",
+        AZURE_SPEECH_REGION: "test",
+        AZURE_SPEECH_KEY: "mock",
+      }))
+        Deno.env.set(k, v);
+      const pair = await crypto.subtle.generateKey(
+        {
+          name: "RSASSA-PKCS1-v1_5",
+          modulusLength: 2048,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: "SHA-256",
+        },
+        true,
+        ["sign", "verify"],
+      );
+      Deno.env.set(
+        "GOOGLE_SERVICE_ACCOUNT_JSON",
+        JSON.stringify({
+          client_email: "mock@test",
+          private_key:
+            "-----BEGIN PRIVATE KEY-----\n" +
+            encodeBase64(
+              await crypto.subtle.exportKey("pkcs8", pair.privateKey),
+            ) +
+            "\n-----END PRIVATE KEY-----",
+        }),
+      );
+      await db`insert into apps.lesson_teachers values(${teacher},${cls})`;
+      let auth = teacher,
+        correct = false,
+        stt = 0,
+        tts = 0;
+      globalThis.fetch = (url, options) => {
+        if (url.includes("deepseek"))
+          assert.equal(options.headers.Authorization, "Bearer mock-apps");
+        if (url.includes("auth/v1/user"))
+          return Response.json(typeof auth === "object" ? auth : { id: auth });
+        if (url.includes("oauth2"))
+          return Response.json({ access_token: "test" });
+        if (url.includes("sheets.googleapis"))
+          return Response.json({
+            sheets: [
+              {
+                data: [
+                  {
+                    rowData: ["Where did you go?", "What did you eat?"].map(
+                      (q) => ({
+                        values: [cls, "t3", q].map((formattedValue) => ({
+                          formattedValue,
+                        })),
+                      }),
+                    ),
+                  },
+                ],
+              },
+            ],
+          });
+        if (url.includes("groq")) {
+          stt++;
+          return Response.json({
+            text: correct ? "I ate rice." : "I go to the park.",
+          });
+        }
+        if (url.includes("tts.speech")) {
+          tts++;
+          return new Response("audio");
+        }
+        if (url.includes("deepseek"))
+          return Response.json({
+            usage: { total_tokens: 42 },
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    accepted: correct,
+                    grammar_ok: correct,
+                    weakness_tags: correct ? [] : ["past_tense"],
+                    strength_ko: "좋아요",
+                    feedback_ko: "과거형 가이드",
+                    next_goal_ko: "다음 목표",
+                    upgrade_ko: "점심에 밥을 먹었어요.",
+                    example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
+                    upgrade_en: "I ate rice for lunch.",
+                    example_en: correct ? "I ate rice." : "I went to the park.",
+                  }),
+                },
+              },
+            ],
+          });
+        throw Error("unexpected request");
+      };
+      const send = (action, params = {}) =>
+        dispatch(
+          new Request("https://mock", {
+            method: "POST",
+            headers: { authorization: "mock" },
+            body: JSON.stringify({ action, cls, name: "Kim", ...params }),
+          }),
+        );
+      const { code } = await send("invite");
+      assert.equal((await send("sync")).total, 2);
+      auth = student;
+      await assert.rejects(() => send("admin"));
+      Deno.env.set("LESSON_ADMIN_EMAIL", "teacher@example.test");
+      Deno.env.set("LESSON_ADMIN_CLASSES", cls + ",other");
+      auth = { id: crypto.randomUUID(), email: "teacher@example.test" };
+      await assert.rejects(() => send("admin"));
+      auth.email_confirmed_at = new Date().toISOString();
+      assert.equal((await send("admin")).classes.length, 2);
+      await assert.rejects(() => send("admin", { cls: "unknown" }));
+      auth = student;
+      await send("link", { code });
+      await assert.rejects(() => send("link", { code }));
+      const start = await send("start"),
+        assignment = start.assignment;
+      assert.equal(start.questions.length, 2);
+      let key = start.questions[0].key;
+      const bytes = new Uint8Array(32044),
+        v = new DataView(bytes.buffer);
+      for (const [i, s] of [
+        [0, "RIFF"],
+        [8, "WAVEfmt "],
+        [36, "data"],
+      ])
+        bytes.set(new TextEncoder().encode(s), i);
+      for (const [i, n] of [
+        [4, 32036],
+        [16, 16],
+        [24, 16000],
+        [28, 32000],
+        [40, 32000],
+      ])
+        v.setUint32(i, n, true);
+      for (const [i, n] of [
+        [20, 1],
+        [22, 1],
+        [32, 2],
+        [34, 16],
+      ])
+        v.setUint16(i, n, true);
+      bytes.fill(3, 44);
+      const attempt = (number) =>
+        send("attempt", {
+          number,
+          key,
+          assignment,
+          request: crypto.randomUUID(),
+          wav: encodeBase64(bytes),
+        });
+      await assert.rejects(() =>
+        send("audio", { answer: true, key, assignment }),
+      );
+      await attempt(1);
+      await attempt(1);
+      assert.equal(stt, 1);
+      await assert.rejects(() => send("reveal", { key, assignment }));
+      const second = await attempt(2);
+      assert(second.questions[0].repeat);
+      assert.equal(second.done.length, 0);
+      await send("audio", { answer: true, key, assignment });
+      await send("audio", { answer: true, key, assignment });
+      assert(tts <= 1);
+      assert.equal((await send("reveal", { key, assignment })).done.length, 0);
+      assert.equal((await attempt(3)).done.length, 1);
+      auth = teacher;
+      const row = (await send("generate")).rows[0];
+      await send("save", {
+        id: row.id,
+        key: row.key,
+        text: "검토 완료",
+        review: true,
+      });
+      auth = student;
+      key = start.questions[1].key;
+      correct = true;
+      await attempt(1);
+      await attempt(2);
+      await assert.rejects(() => attempt(3));
+      await send("reveal", { key, assignment });
+      assert.equal((await send("stats")).summary.done, 2);
+      auth = teacher;
+      const admin = (await send("admin")).rows[0];
+      assert.equal(admin.parent.status, "stale");
+      assert.equal(admin.summary.repeats, 1);
+      assert.deepEqual(admin.summary.second, [1, 2]);
+      const { remaining } = await quota("groq");
+      Deno.env.set("GROQ_RPM", String(21 - remaining.GROQ_RPM));
+      const results = await Promise.allSettled([
+        quota("groq", 10),
+        quota("groq", 10),
+      ]);
+      assert.equal(results.filter((x) => x.status === "fulfilled").length, 1);
+    } finally {
+      globalThis.fetch = original;
+      await db.end();
+    }
+  },
+});
