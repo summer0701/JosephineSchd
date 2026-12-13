@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import LegacyDashboard from "./LegacyDashboard";
-import { SignIn, Weeks } from "./Conversation";
-import { api, forget, logged, week } from "../utils/lesson";
+import { Weeks } from "./Conversation";
+import {
+  api,
+  forget,
+  logged,
+  week,
+  openTeacherLogin,
+  finishTeacherLogin,
+} from "../utils/lesson";
 const labels = {
   past_tense: "과거형",
   agreement: "수 일치",
@@ -169,6 +176,18 @@ export default function Admin() {
     [fallback, manual] = useState(""),
     [usage, meter] = useState();
   useEffect(() => {
+    if (
+      !/[?&](code|error)=/.test(window.location.search) &&
+      !window.location.hash.includes("error=")
+    )
+      return;
+    wait(true);
+    finishTeacherLogin()
+      .then(() => enter(true))
+      .catch((e) => say(e.message))
+      .finally(() => wait(false));
+  }, []);
+  useEffect(() => {
     if (!auth) return;
     let active = true;
     set(null);
@@ -264,7 +283,18 @@ export default function Admin() {
           )}
         </header>
         {!auth ? (
-          <SignIn role="teacher" onLogin={() => enter(true)} />
+          <section className="paper lesson-form">
+            <h2>관리자 로그인</h2>
+            <p>지정된 관리자 Google 계정으로 로그인해 주세요.</p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => openTeacherLogin().catch((e) => say(e.message))}
+            >
+              {busy ? "권한 확인 중…" : "Google로 로그인"}
+            </button>
+            <p role="alert">{msg}</p>
+          </section>
         ) : (
           <>
             <p role="status" className="notice">

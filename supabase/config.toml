@@ -1,4 +1,7 @@
 project_id = "josephine-schd"
+[auth]
+additional_redirect_urls = ["https://summer0701.github.io/JosephineSchd/admin"]
+
 [functions.lesson]
 verify_jwt = false
 entrypoint = "./functions/lesson/index.js"

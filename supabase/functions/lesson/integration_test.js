@@ -134,6 +134,9 @@ Deno.test({
       auth.email_confirmed_at = new Date().toISOString();
       assert.equal((await send("admin")).classes.length, 2);
       await assert.rejects(() => send("admin", { cls: "unknown" }));
+      auth = teacher;
+      await assert.rejects(() => send("admin"));
+      Deno.env.delete("LESSON_ADMIN_EMAIL");
       auth = student;
       await send("link", { code });
       await assert.rejects(() => send("link", { code }));

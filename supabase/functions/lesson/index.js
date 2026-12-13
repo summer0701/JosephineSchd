@@ -4,9 +4,11 @@ import { latest, sync, load, student } from "./state.js";
 
 async function teacher(user, b, w) {
   const uid = user.id;
-  let classes = (
-    await db`select class_id from apps.lesson_teachers where auth_user_id=${uid} order by class_id`
-  ).map((x) => x.class_id);
+  let classes = env("LESSON_ADMIN_EMAIL")
+    ? []
+    : (
+        await db`select class_id from apps.lesson_teachers where auth_user_id=${uid} order by class_id`
+      ).map((x) => x.class_id);
   if (
     user.email_confirmed_at &&
     user.email &&
