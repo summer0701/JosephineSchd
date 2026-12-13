@@ -119,6 +119,7 @@ async function attempt(s, a, w, q, prior, b, emit) {
  on conflict(student_id,assignment_id,question_id,attempt_no) do update set request_id=excluded.request_id,status='working',updated_at=now() where old.status='pending' or (old.status='working' and old.updated_at<now()-interval '90 seconds') returning transcript`;
   ensure(locked, "답변을 처리하고 있어요. 잠시 후 다시 열어 주세요.");
   let transcript = locked.transcript;
+  let saving = false;
   try {
     if (!transcript) {
       const { text, ms } = await transcribe(b.wav, emit);
@@ -152,6 +153,7 @@ async function attempt(s, a, w, q, prior, b, emit) {
       result.strength_ko =
         "두 번째에는 문법을 바르게 고쳤어요! " + result.strength_ko;
     }
+    saving = true;
     emit?.({ type: "saving" });
     await db.begin(async (sql) => {
       const rows =
@@ -163,12 +165,16 @@ async function attempt(s, a, w, q, prior, b, emit) {
     emit?.({ type: "saved" });
   } catch (e) {
     await db`update apps.conversation_attempts set status='pending' where request_id=${b.request} and status='working'`;
-    if (e instanceof Notice) throw e;
-    throw new Notice(
-      transcript
-        ? "답변을 보관했어요. 피드백을 다시 받아 주세요."
-        : "인식하지 못했어요. 다시 말해 주세요.",
-    );
+    if (!transcript) {
+      if (e instanceof Notice) throw e;
+      throw new Notice("음성 인식을 준비하는 중 문제가 생겼어요. 녹음을 다시 보내 주세요.");
+    }
+    const reason = saving
+      ? "점수와 피드백을 저장하지 못했어요."
+      : e instanceof Notice
+        ? e.message
+        : "피드백 결과를 처리하는 중 문제가 생겼어요.";
+    throw new Notice(`${reason} 답변을 보관했어요. 피드백을 다시 받아 주세요.`);
   }
 }
 export async function student(s, w, b, emit) {

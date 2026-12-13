@@ -304,6 +304,7 @@ export function Conversation() {
       }]
     : answers;
   const pending = q?.pending || live?.failed || msg.includes("보관했어요");
+  const showStatus = !live?.text || live.failed;
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -421,8 +422,6 @@ export function Conversation() {
         } else if (blob && !error.message.includes("보관했어요")) {
           setRetryClip(blob);
         }
-        if (error instanceof TypeError || error.name === "AbortError")
-          throw Error("연결을 확인하고 다시 시도해 주세요.");
         throw error;
       }
       set(d);
@@ -751,8 +750,9 @@ export function Conversation() {
             )}
           </>
         )}
-        <p role="status">
-          {live?.text && !live.failed ? "" : busy || msg}
+        <p className={showStatus && busy ? "waiting-status" : undefined} role="status" aria-atomic="true">
+          {showStatus && busy && <span className="waiting-spinner" aria-hidden="true" />}
+          {showStatus && (busy || msg)}
         </p>
       </div>
     </main>

@@ -16,6 +16,12 @@ export const db = postgres(
   },
 );
 export class Notice extends Error {}
+class ProviderHttpError extends Error {
+  constructor(status) {
+    super(`Provider HTTP ${status}`);
+    this.status = status;
+  }
+}
 export function ensure(ok, message = "접근 권한이 없어요.") {
   if (!ok) throw new Notice(message);
 }
@@ -163,9 +169,11 @@ async function providerFetch(provider, url, options) {
   if (r.status === 429) {
     const delay = Number(r.headers.get("retry-after")) || 3600;
     await db`update apps.provider_usage set blocked_until=now()+${Math.max(60, delay)}*interval '1 second' where id=(select id from apps.provider_usage where provider=${provider} order by created_at desc limit 1)`;
-    throw new Notice("사용 한도에 도달했어요. 잠시 후 이어서 해 주세요.");
+    throw new Notice(provider === "groq"
+      ? "음성 인식 서비스 사용 한도에 도달했어요. (HTTP 429) 잠시 후 다시 시도해 주세요."
+      : "사용 한도에 도달했어요. 잠시 후 이어서 해 주세요.");
   }
-  if (!r.ok) throw Error();
+  if (!r.ok) throw new ProviderHttpError(r.status);
   return r;
 }
 export async function transcribe(encoded, emit) {
@@ -197,7 +205,20 @@ export async function transcribe(encoded, emit) {
     text = (await res.json()).text?.trim();
   } catch (error) {
     if (error instanceof Notice) throw error;
-    throw new Notice("음성 인식 서버에서 응답을 받지 못했어요. 녹음을 다시 보내 주세요.");
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      throw new Notice("음성 인식 서버가 22초 안에 응답하지 않았어요. 녹음을 다시 보내 주세요.");
+    if (error instanceof ProviderHttpError) {
+      const { status } = error;
+      const reason = status === 401 || status === 403
+        ? "음성 인식 서비스의 인증 또는 접근 권한에 문제가 있어요."
+        : status >= 500
+          ? "음성 인식 서비스에서 서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요."
+          : "음성 인식 서비스가 녹음 요청을 거절했어요.";
+      throw new Notice(`${reason} (HTTP ${status})`);
+    }
+    if (error instanceof SyntaxError)
+      throw new Notice("음성 인식 서버가 읽을 수 없는 결과를 보냈어요. 녹음을 다시 보내 주세요.");
+    throw new Notice("앱 서버가 음성 인식 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.");
   }
   ensure(text && /[a-z]/i.test(text), "다시 영어로 말해 주세요.");
   return { text: text.slice(0, 700), ms };
@@ -267,17 +288,36 @@ export async function evaluate(question, student, first, answer, emit) {
       ],
     }),
     signal: AbortSignal.timeout(24000),
+  }).catch((error) => {
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      throw new Notice("피드백 서버의 응답 시간이 24초를 넘었어요.");
+    throw new Notice("앱 서버가 피드백 서비스에 연결하지 못했어요.");
   });
-  if (!r.ok) throw Error();
-  const response =
-    emit && r.headers.get("content-type")?.includes("event-stream")
+  if (!r.ok) {
+    const reason = {
+      401: "피드백 서비스 인증에 문제가 있어요.",
+      402: "피드백 서비스 잔액이 부족해요.",
+      403: "피드백 서비스에 접근할 권한이 없어요.",
+      429: "피드백 서비스 사용 한도에 도달했어요.",
+    }[r.status] || "피드백 서비스가 요청을 처리하지 못했어요.";
+    throw new Notice(`${reason} (HTTP ${r.status})`);
+  }
+  let response;
+  try {
+    response = emit && r.headers.get("content-type")?.includes("event-stream")
       ? await completion(r, emit)
       : await r.json();
+  } catch (error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      throw new Notice("피드백을 받는 도중 응답 시간이 24초를 넘었어요.");
+    throw new Notice("피드백을 끝까지 받지 못했거나 응답 형식이 올바르지 않아요.");
+  }
   await db`insert into apps.provider_usage(provider,units) values('deepseek',${response.usage.total_tokens})`;
-  return validate(
-    JSON.parse(response.choices[0].message.content),
-    Boolean(first),
-  );
+  try {
+    return validate(JSON.parse(response.choices[0].message.content), Boolean(first));
+  } catch {
+    throw new Notice("피드백 서비스가 채점에 필요한 항목을 올바른 형식으로 보내지 않았어요.");
+  }
 }
 export async function audio(text) {
   const voice = "en-US-GuyNeural",

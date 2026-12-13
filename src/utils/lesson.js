@@ -112,6 +112,7 @@ async function sign(role, data) {
   return session;
 }
 const refreshing = {};
+class LessonConnectionError extends Error {}
 export async function conversationBalance() {
   if (!logged()) return 0;
   const { summary } = await api("stats");
@@ -130,13 +131,18 @@ export async function readEvents(body, onEvent) {
       buffer = lines.pop();
       for (const line of lines) {
         if (!line.trim()) continue;
-        const event = JSON.parse(line);
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          throw new LessonConnectionError("서버의 진행 응답을 읽을 수 없어요.");
+        }
         if (event.type === "done") return event.data;
         if (event.type === "error") throw Error(event.error);
         onEvent(event);
       }
     }
-    throw Error("연결이 끊겼어요. 숙제를 다시 열어 주세요.");
+    throw new LessonConnectionError("서버 연결이 결과를 받기 전에 끊겼어요.");
   } finally {
     reader.releaseLock();
   }
@@ -170,6 +176,16 @@ export async function submitAttempt(params, onEvent) {
     saved: "결과는 저장됐지만 화면에 불러오지 못했어요.",
   };
   let stage = "sending";
+  const stageLabel = {
+    sending: "서버 접수 전",
+    received: "음성 인식 준비 중",
+    recognizing: "음성 인식 중",
+    saving_transcript: "인식한 문장 저장 중",
+    transcript: "피드백 대기 중",
+    feedback: "피드백 수신 중",
+    saving: "점수와 피드백 저장 중",
+    saved: "저장한 결과를 불러오는 중",
+  };
   let deadline, feedbackDeadline, check;
   try {
     return await new Promise((resolve, reject) => {
@@ -198,7 +214,15 @@ export async function submitAttempt(params, onEvent) {
           feedbackDeadline = setTimeout(expire, 32000);
         }
         onEvent(part);
-      }, signal).then(resolve, reject);
+      }, signal).then(resolve, (error) => {
+        if (error instanceof LessonConnectionError) {
+          reject(Error(`${stageLabel[stage]} · ${error.message}`));
+        } else if (error instanceof TypeError || error.name === "AbortError") {
+          reject(Error(`${stageLabel[stage]} · 서버와 연결이 끊겼어요. 인터넷 연결을 확인하고 다시 시도해 주세요.`));
+        } else {
+          reject(error);
+        }
+      });
     });
   } finally {
     clearTimeout(deadline);
@@ -245,7 +269,11 @@ export async function api(action, params = {}, role = "student", onEvent, signal
       ? await readEvents(r.body, (event) => {
           if (!signal?.aborted) onEvent(event);
         })
-      : await r.json();
+      : await r.json().catch((error) => {
+          if (error instanceof SyntaxError && action === "attempt")
+            throw new LessonConnectionError(`서버가 처리 결과를 읽을 수 없는 형식으로 보냈어요. (HTTP ${r.status})`);
+          throw error;
+        });
   if (signal?.aborted) throw Error("요청이 취소됐어요.");
   if (result.relink) {
     if (localStorage.getItem(key) === token) localStorage.removeItem(key);

@@ -18,6 +18,19 @@ test("a stalled operation releases the caller even when abort is ignored", async
   expect(signal.aborted).toBe(true);
 });
 
+test("identifies a stream that closes before delivering the result", async () => {
+  const { readEvents } = require("./lesson");
+  const originalDecoder = global.TextDecoder;
+  global.TextDecoder = require("util").TextDecoder;
+  try {
+    const { ReadableStream } = require("stream/web");
+    const stream = new ReadableStream({ start: (controller) => controller.close() });
+    await expect(readEvents(stream, jest.fn())).rejects.toThrow("결과를 받기 전에 끊겼어요");
+  } finally {
+    global.TextDecoder = originalDecoder;
+  }
+});
+
 test("completed requests are never aborted later", async () => {
   const signal = await withDeadline((s) => Promise.resolve(s), 100, "timeout");
   jest.advanceTimersByTime(200);

@@ -67,6 +67,7 @@ test("second transcript and feedback stay visible through interruption, retry an
     ]) {
       await act(async () => emit({ type }));
       expect(host.querySelector('[role="status"]').textContent).toContain(message);
+      expect(host.querySelector('.waiting-spinner')).not.toBeNull();
       expect(host.querySelectorAll(".mine")).toHaveLength(1);
     }
     await act(async () => emit({ type: "transcript", text: second.transcript }));
@@ -76,12 +77,16 @@ test("second transcript and feedback stay visible through interruption, retry an
     const progress = () => host.querySelector(".feedback-progress")?.textContent;
     expect(progress()).toContain("AI 2/4");
     expect(progress()).toContain("문법과 표현");
+    expect(host.querySelector('.waiting-spinner')).toBeNull();
     await act(async () => emit({ type: "feedback", feedback_ko: "과거형을" }));
     expect(progress()).toContain("피드백을 작성");
-    await act(async () => interrupt(new TypeError("offline")));
+    const failureMessage = "피드백 서비스 사용 한도에 도달했어요. (HTTP 429)";
+    await act(async () => interrupt(Error(failureMessage)));
     expect(progress()).toBeUndefined();
     expect(host.textContent).toContain("과거형을");
     expect(host.textContent).toContain("끝까지 받지 못했어요");
+    expect(host.textContent).toContain(failureMessage);
+    expect(host.querySelector('.waiting-spinner')).toBeNull();
     await click("피드백 다시 받기");
     await act(async () => emit({ type: "transcript", text: second.transcript }));
     await act(async () => emit({ type: "saving" }));
