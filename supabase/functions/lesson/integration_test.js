@@ -68,7 +68,7 @@ Deno.test({
         correct = false,
         stt = 0,
         tts = 0;
-      globalThis.fetch = (url, options) => {
+      globalThis.fetch = async (url, options) => {
         if (url.includes("docs.google.com")) {
           if (new URL(url).searchParams.get("tq") === "select A,B,C")
             return new Response(
