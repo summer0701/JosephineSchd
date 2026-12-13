@@ -210,8 +210,8 @@ async function login({ name, password }) {
   return { name, cls, device };
 }
 
-export async function dispatch(req, emit) {
-  const raw = await req.text();
+export async function dispatch(req, emit, raw) {
+  raw ??= await req.text();
   ensure(raw.length < 1400000);
   const b = JSON.parse(raw);
   if (b.action === "attempt") emit?.({ type: "received" });
@@ -266,35 +266,38 @@ export async function dispatch(req, emit) {
   ensure(id);
   return teacher(user, b, w);
 }
-if (Deno.env.get("LESSON_TEST") !== "true")
-  Deno.serve(async (req) => {
-    const headers = {
-      "Access-Control-Allow-Origin":
-        env("LESSON_ORIGIN") || "https://summer0701.github.io",
-      "Access-Control-Allow-Headers": "authorization,apikey,content-type",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Cache-Control": "no-store",
-    };
-    if (req.method === "OPTIONS") return new Response(null, { headers });
-    try {
-      ensure(req.method === "POST");
-      if (req.headers.get("accept") === "application/x-ndjson")
-        return streamResponse(
-          (emit) => dispatch(req, emit),
-          headers,
-          (e) =>
-            e instanceof Notice ? e.message : "회화 숙제를 다시 열어 주세요.",
-        );
-      return Response.json(await dispatch(req), { headers });
-    } catch (e) {
-      return Response.json(
-        {
-          error:
-            e instanceof Notice
-              ? e.message
-              : "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.",
-        },
-        { headers, status: 400 },
+export async function handleRequest(req) {
+  const headers = {
+    "Access-Control-Allow-Origin": env("LESSON_ORIGIN") ||
+      "https://summer0701.github.io",
+    "Access-Control-Allow-Headers": "authorization,apikey,content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Cache-Control": "no-store",
+  };
+  if (req.method === "OPTIONS") return new Response(null, { headers });
+  try {
+    ensure(req.method === "POST");
+    if (req.headers.get("accept") === "application/x-ndjson") {
+      // Finish reading the upload before Edge Runtime starts the response stream.
+      const raw = await req.text();
+      return streamResponse(
+        (emit) => dispatch(req, emit, raw),
+        headers,
+        (e) =>
+          e instanceof Notice ? e.message : "회화 숙제를 다시 열어 주세요.",
       );
     }
-  });
+    return Response.json(await dispatch(req), { headers });
+  } catch (e) {
+    return Response.json(
+      {
+        error: e instanceof Notice
+          ? e.message
+          : "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.",
+      },
+      { headers, status: 400 },
+    );
+  }
+}
+
+if (Deno.env.get("LESSON_TEST") !== "true") Deno.serve(handleRequest);

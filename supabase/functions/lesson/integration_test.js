@@ -66,6 +66,7 @@ Deno.test({
       await db`insert into apps.lesson_teachers values(${teacher},${cls})`;
       let auth = teacher,
         correct = false,
+        feedbackRequests = 0,
         stt = 0,
         tts = 0;
       globalThis.fetch = async (url, options) => {
@@ -139,7 +140,9 @@ Deno.test({
           tts++;
           return new Response("audio");
         }
-        if (url.includes("deepseek"))
+        if (url.includes("deepseek")) {
+          feedbackRequests++;
+          const stream = JSON.parse(options.body).stream;
           return Response.json({
             usage: { total_tokens: 42 },
             choices: [
@@ -157,13 +160,14 @@ Deno.test({
                     next_goal_ko: "다음 목표",
                     upgrade_ko: "점심에 밥을 먹었어요.",
                     example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
-                    upgrade_en: "I ate rice for lunch.",
+                    upgrade_en: correct && stream ? "" : "I ate rice for lunch.",
                     example_en: correct ? "I ate rice." : "I went to the park.",
                   }),
                 },
               },
             ],
           });
+        }
         throw Error("unexpected request");
       };
       let device;
@@ -305,7 +309,11 @@ Deno.test({
       auth = student;
       key = start.questions[1].key;
       correct = true;
-      const passed = await attempt(1);
+      const feedbackBeforeRetry = feedbackRequests;
+      const recordingsBeforeRetry = stt;
+      const passed = await attempt(1, () => {});
+      assert.equal(feedbackRequests - feedbackBeforeRetry, 2);
+      assert.equal(stt - recordingsBeforeRetry, 1);
       assert.equal(passed.attempts.find((a) => a.question_id === key).result.score.total, 90);
       assert.equal(passed.questions[1].passed, true);
       assert.equal(passed.questions[1].repeat, false);
