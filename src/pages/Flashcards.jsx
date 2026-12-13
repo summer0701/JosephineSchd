@@ -1,4 +1,5 @@
 import { api, conversationBalance } from "../utils/lesson";
+import FloatingScore from "../components/FloatingScore";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -467,24 +468,6 @@ const playSuccessSound = () => {
   }, 650);
 };
 
-const playRecordingStartSound = () => {
-  const AudioContext = window.AudioContext || window.webkitAudioContext;
-
-  if (!AudioContext) {
-    return;
-  }
-
-  const audioContext = new AudioContext();
-  const now = audioContext.currentTime;
-
-  playTone(audioContext, 523, now, 0.08, 0.1);
-  playTone(audioContext, 659, now + 0.08, 0.12, 0.1);
-
-  window.setTimeout(() => {
-    audioContext.close();
-  }, 350);
-};
-
 const speakEnglish = (text, { onUnsupported, onStart, onDone }) => {
   if (!window.speechSynthesis) {
     onUnsupported();
@@ -940,11 +923,15 @@ function Flashcards() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      recordingStreamRef.current = stream;
       const mediaRecorder = new MediaRecorder(stream);
       const cardId = currentCard.id;
 
       recordedChunksRef.current = [];
-      recordingStreamRef.current = stream;
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event) => {
@@ -1449,7 +1436,6 @@ function Flashcards() {
         return;
       }
 
-      playRecordingStartSound();
       setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.LISTENING);
       setIsListening(true);
       setStatusMessage("지금 말하세요.");
@@ -1632,6 +1618,7 @@ function Flashcards() {
   if (partCheckpoint && checkpointCompletedPart && checkpointResult && !isCompleted) {
     return (
       <main className="flashcard-page">
+        <FloatingScore score={results.finalScore} attempts={results.totalAttempts} />
         <section className="flashcard-shell flashcard-part-break">
           <div className="flashcard-intro-hero">
             <span className="flashcard-intro-kicker">채점 결과</span>
@@ -1831,6 +1818,7 @@ function Flashcards() {
 
   return (
     <main className="flashcard-page">
+      <FloatingScore score={results.finalScore} attempts={results.totalAttempts} />
       <section className="flashcard-shell">
         <div className="flashcard-topline">
           <span>SpeakRank</span>

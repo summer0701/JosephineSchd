@@ -1,0 +1,143 @@
+.recording-player {
+  --recording-accent: #6341c8;
+  width: 100%;
+  max-width: 360px;
+  align-self: flex-start;
+  color: #32234a;
+  background: #fff;
+  border: 1px solid #e4daf7;
+  border-radius: 15px;
+}
+
+.recording-player__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 4px 12px 4px 5px;
+}
+
+.recording-player .recording-player__row button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  color: white;
+  background: var(--recording-accent);
+  border: 0;
+  border-radius: 11px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.recording-player .recording-player__row button:hover { background: #5130b3; }
+
+.recording-player__play {
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-block: 6px solid transparent;
+  border-left: 10px solid currentColor;
+}
+
+.recording-player__pause {
+  width: 10px;
+  height: 12px;
+  box-sizing: border-box;
+  border-inline: 3px solid currentColor;
+}
+
+.recording-player .recording-player__row input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 32px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--recording-accent) var(--progress), #e7ddf6 var(--progress)) no-repeat center / 100% 4px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.recording-player__row input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--recording-accent);
+}
+
+.recording-player__row input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--recording-accent);
+}
+
+.recording-player .recording-player__row input:disabled { opacity: 0.5; cursor: default; }
+.recording-player :is(button, input):focus-visible { outline: 2px solid #6341c8; outline-offset: 2px; }
+.recording-player__time { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recording-player .recording-player__error { margin: 0 12px 10px; color: #a12955; font-size: 13px; }
+
+.recording-page {
+  min-height: 100vh;
+  padding: 24px 16px;
+  background: #f6f2fc;
+  color: #32234a;
+  font: 500 16px/1.5 "Pretendard", "Malgun Gothic", sans-serif;
+}
+
+.recording-page__content {
+  max-width: 360px;
+  margin: auto;
+}
+
+.recording-page__back,
+.lesson .recording-page-link {
+  color: #54369e;
+  font-size: 14px;
+  font-weight: 700;
+  text-underline-offset: 4px;
+}
+
+.lesson .recording-page-link { display: block; width: fit-content; margin: 10px auto 0; }
+
+.recording-page__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 15px 0 9px;
+}
+
+.recording-page h1 { margin: 0; font-size: 23px; letter-spacing: -0.04em; }
+
+.recording-page__open {
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid #e4daf7;
+  border-radius: 11px;
+  color: #54369e;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.recording-page__open:hover { background: #ede4fa; }
+
+.recording-page__file {
+  margin: 7px 1px 0;
+  color: #59466c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

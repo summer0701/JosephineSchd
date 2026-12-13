@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnswerScore, ScoreSummary } from "../components/AnswerScore";
+import FloatingScore from "../components/FloatingScore";
+import RecordingPlayer from "../components/RecordingPlayer";
 import { Link, useNavigate } from "react-router-dom";
 import {
   api,
+  submitAttempt,
   encodeRecording,
+  withDeadline,
   logged,
   studentClass,
   name,
@@ -12,7 +16,6 @@ import {
 } from "../utils/lesson";
 import { clearLoginSession } from "../utils/loginSession";
 import { fetchStudentCoin } from "../components/Navigation";
-import { createConversationSounds } from "../utils/conversationSounds";
 
 export function Art({ n = 0 }) {
   return (
@@ -247,21 +250,42 @@ export function LessonStats({ records }) {
     </div>
   );
 }
+const submissionProgress = {
+  received: "서버가 답변을 받아 처리 준비 중이에요",
+  recognizing: "음성 인식 서버가 영어 문장을 확인하고 있어요",
+  saving_transcript: "인식한 영어 문장을 저장하고 있어요",
+};
+
+function FeedbackProgress({ type, repeat }) {
+  const [step, message] = {
+    transcript: [2, repeat ? "따라 말한 내용을 확인하고 있어요" : "문법과 표현을 살펴보고 있어요"],
+    feedback: [2, "피드백을 작성하고 있어요"],
+    saving: [3, repeat ? "따라 말하기 기록을 저장하고 있어요" : "점수와 피드백을 저장하고 있어요"],
+    saved: [4, "결과를 불러오고 있어요"],
+  }[type] || [2, "답변을 확인하고 있어요"];
+  return (
+    <small className="feedback-progress" role="status" aria-atomic="true">
+      <span>✦ AI {step}/4</span>
+      {message}
+      <span className="thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+    </small>
+  );
+}
+
 export function Conversation() {
-  const [sounds] = useState(createConversationSounds);
-  const [soundOn, setSoundOn] = useState(sounds.enabled);
   const [auth, setAuth] = useState(logged()),
     [data, set] = useState(),
     [idx, move] = useState(0),
     [msg, say] = useState(""),
     [busy, wait] = useState(""),
     [live, setLive] = useState(null),
+    [retryClip, setRetryClip] = useState(null),
     [record, rec] = useState(false),
     [hint, show] = useState(false),
     [clip, save] = useState(""),
     [finish, end] = useState(false),
     [revealed, reveal] = useState(false);
-  const feedbackEnd = useRef(),
+  const latestAnswer = useRef(),
     player = useRef(),
     mic = useRef(),
     timer = useRef(),
@@ -270,27 +294,36 @@ export function Conversation() {
     replay = useRef();
   const q = data?.questions[idx],
     answers = data?.attempts.filter((x) => x.question_id === q?.key) || [];
+  const displayed = live?.text
+    ? [...answers, {
+        attempt_no: answers.length + 1,
+        transcript: live.text,
+        result: live,
+        preview: true,
+      }]
+    : answers;
+  const pending = q?.pending || live?.failed || msg.includes("보관했어요");
+  const passed = q?.passed && data.done.includes(q.key);
+  const showStatus = !live?.text || live.failed;
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      sounds.close();
       clearTimeout(timer.current);
       player.current?.pause();
       mic.current?.stream.getTracks().forEach((t) => t.stop());
       URL.revokeObjectURL(last.current);
     };
-  }, [sounds]);
+  }, []);
   useEffect(() => {
-    if (live?.text || answers.length)
-      feedbackEnd.current?.scrollIntoView({
-        block: "nearest",
+    if (displayed.length && !finish)
+      latestAnswer.current?.scrollIntoView({
+        block: "start",
         behavior: "smooth",
       });
     else window.scrollTo(0, 0);
-  }, [idx, answers.length, finish, live?.text]);
+  }, [idx, displayed.length, finish]);
   async function run(label, fn) {
-    sounds.prepare();
     wait(label);
     say("");
     try {
@@ -298,6 +331,7 @@ export function Conversation() {
     } catch (e) {
       if (!logged()) {
         setAuth(false);
+        setLive(null);
         set(null);
         end(false);
         save("");
@@ -315,19 +349,18 @@ export function Conversation() {
     player.current?.pause();
     replay.current?.pause();
     try {
-      const { mp3 } = await api("audio", { ...params(question, d), answer });
+      const { mp3 } = await withDeadline(
+        (signal) => api("audio", { ...params(question, d), answer }, "student", null, signal),
+        15000,
+        "재생 준비 시간 초과",
+      );
       if (!alive.current) return;
       const a = new Audio("data:audio/mpeg;base64," + mp3);
       player.current = a;
-      sounds.stop();
-      const current = d.questions.find((item) => item.key === question.key);
-      const count = d.attempts.filter((item) => item.question_id === question.key).length;
-      if (current && !current.pending && (count < 2 || current.repeat)) {
-        a.onended = () => {
-          if (alive.current && player.current === a) sounds.play("ready");
-        };
-      }
-      await a.play();
+      await withDeadline((signal) => {
+        signal.addEventListener("abort", () => a.pause());
+        return a.play();
+      }, 5000, "재생 시간 초과");
     } catch {
       say("소리를 재생할 수 없어요. 글을 읽고 계속할 수 있어요.");
     }
@@ -346,28 +379,46 @@ export function Conversation() {
     });
   }
   async function send(blob) {
-    await run("답변을 살펴보고 있어요", async () => {
+    await run(blob ? "녹음을 변환하고 있어요" : "피드백을 불러오고 있어요", async () => {
+      setRetryClip(null);
+      let wav;
+      if (blob) {
+        try {
+          wav = await withDeadline(() => encodeRecording(blob), 12000, "녹음 변환 시간 초과");
+        } catch {
+          setRetryClip(blob);
+          throw Error("녹음을 변환하지 못했어요. 다시 보내거나 새로 녹음해 주세요.");
+        }
+        wait("녹음을 보내고 서버 응답을 기다리고 있어요");
+      }
       let d;
+      // The server saves the transcript before streaming feedback.
+      let hasTranscript = !!live?.text;
       try {
-        d = await api(
-          "attempt",
-          {
-            ...params(),
-            number: answers.length + 1,
-            request: crypto.randomUUID(),
-            wav: blob ? await encodeRecording(blob) : undefined,
+        d = await submitAttempt(
+          { ...params(), number: answers.length + 1, request: crypto.randomUUID(), wav },
+          (part) => {
+            if (Object.hasOwn(submissionProgress, part.type)) {
+              wait(submissionProgress[part.type]);
+              return;
+            }
+            if (part.type === "transcript") hasTranscript = true;
+            setLive((old) => ({ ...old, ...part, failed: false }));
           },
-          "student",
-          (part) => setLive((old) => ({ ...old, ...part })),
         );
-      } finally {
-        setLive(null);
+      } catch (error) {
+        if (hasTranscript) {
+          setLive((old) => ({ ...old, failed: true }));
+        } else if (blob && !error.message.includes("보관했어요")) {
+          setRetryClip(blob);
+        }
+        throw error;
       }
       set(d);
+      setLive(null);
       show(false);
-      if (d.done.includes(q.key)) sounds.play("reward");
-      else if (answers.length === 1 && !d.questions[idx].repeat)
-        sounds.play("feedback");
+      if (d.questions[idx].passed && d.done.includes(q.key)) return;
+      wait("재생을 준비하고 있어요");
       if (answers.length === 0) await speak(q, d);
       if (answers.length === 1) {
         if (d.questions[idx].repeat) {
@@ -385,38 +436,33 @@ export function Conversation() {
     player.current?.pause();
     player.current = null;
     replay.current?.pause();
-    sounds.prepare();
     let stream;
     wait("마이크 준비 중");
     say("");
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Finish the cue before opening the recording so it stays out of the answer.
-      const duration = sounds.play("start");
-      if (duration)
-        await new Promise((resolve) => setTimeout(resolve, duration + 50));
-      sounds.stop();
       if (!alive.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
       const m = new MediaRecorder(stream),
         chunks = [];
+      const startedAt = performance.now();
       mic.current = m;
       m.ondataavailable = (e) => chunks.push(e.data);
       m.onstop = () => {
         clearTimeout(timer.current);
         stream.getTracks().forEach((t) => t.stop());
         if (!alive.current) return;
-        sounds.play("stop");
         rec(false);
         const blob = new Blob(chunks, { type: m.mimeType });
         URL.revokeObjectURL(last.current);
         last.current = URL.createObjectURL(blob);
-        save(last.current);
+        save({ src: last.current, duration: (performance.now() - startedAt) / 1000 });
         send(blob);
       };
       m.start();
+      setRetryClip(null);
       rec(true);
       timer.current = setTimeout(() => {
         if (m.state === "recording") m.stop();
@@ -428,36 +474,34 @@ export function Conversation() {
       wait("");
     }
   }
-  function next() {
+  async function advance(d) {
     player.current?.pause();
     replay.current?.pause();
     save("");
     show(false);
     say("");
-    if (idx + 1 === data.questions.length) {
-      sounds.prepare();
-      sounds.play("finish");
+    if (idx + 1 === d.questions.length) {
       end(true);
       return;
     }
     reveal(false);
     move(idx + 1);
-    run("질문 준비 중", () => speak(data.questions[idx + 1]));
+    await speak(d.questions[idx + 1], d);
+  }
+  function next() {
+    run("질문 준비 중", () => advance(data));
   }
   return (
     <main className="lesson">
       <div className="lesson-wrap">
+        {q && !finish && (
+          <FloatingScore
+            key={q.key}
+            label={answers[1]?.result.score ? "최종 점수" : "1차 점수"}
+            score={answers[1]?.result.score?.total ?? answers[0]?.result.score?.total ?? 0}
+          />
+        )}
         <Header title="영어회화 숙제">
-          {auth && (
-            <button
-              aria-label="회화 효과음"
-              aria-pressed={soundOn}
-              disabled={record || busy === "마이크 준비 중"}
-              onClick={() => setSoundOn(sounds.toggle())}
-            >
-              {soundOn ? "🔊" : "🔇"}
-            </button>
-          )}
           {q && !finish && (
             <b>
               {idx + 1} / {data.questions.length} 문제
@@ -469,19 +513,23 @@ export function Conversation() {
         ) : !data ? (
           <section className="paper center">
             <Art />
-            <h2>영어로 두 번 말해 봐요</h2>
+            <h2>영어로 답해 봐요</h2>
             <p>
-              질문을 듣고 답하면 한국어로 힌트를 줄게요. 두 번 모두 어려우면 AI
-              모범답안을 듣고 한 번 따라 말해요.
+              질문을 듣고 답하면 한국어로 피드백을 줄게요. 90점 이상이면
+              피드백을 읽고 다음 문제로 넘어갈 수 있어요. 두 번 모두 어려우면
+              AI 모범답안을 듣고 한 번 따라 말해요.
             </p>
             <p>
-              한 문제를 마치면 2코인! 두 답변 중 최고점이 80점 이상이면 +1코인,
+              한 문제를 마치면 2코인! 답변 최고점이 80점 이상이면 +1코인,
               90점 이상이면 +2코인이에요. 두 번 모두 어려웠다면 따라 말하기를
               마치고 +1코인을 받아요.
             </p>
             <button disabled={!!busy} className="primary" onClick={open}>
               이번 주 숙제 시작 · 이어하기
             </button>
+            <Link className="recording-page-link" to="/recording-playback">
+              녹음 파일 듣기 ›
+            </Link>
           </section>
         ) : !data.questions.length ? (
           <p className="paper">이번 주 영어회화 숙제가 아직 없어요.</p>
@@ -517,32 +565,42 @@ export function Conversation() {
                 {q.korean && <p>{q.korean}</p>}
               </div>
             </section>
-            {answers.map((a) => (
+            {displayed.map((a, i) => (
               <React.Fragment key={a.attempt_no}>
-                <section className="paper mine">
+                <section
+                  className="paper mine"
+                  ref={i === displayed.length - 1 ? latestAnswer : null}
+                >
                   <b>
                     {a.attempt_no === 3
                       ? "따라 말하기"
-                      : a.attempt_no + "차 답변"}
+                      : a.attempt_no + "차 답변"} · 내가 한 말
                   </b>
-                  <p>{a.transcript}</p>
-                  <AnswerScore
-                    score={a.result.score}
-                    previous={
-                      a.attempt_no === 2 ? answers[0]?.result.score : null
-                    }
-                  />
+                  <p lang="en">{a.transcript}</p>
                 </section>
-                <section className="paper coach">
-                  <b>{a.result.strength_ko}</b>
-                  <p>
-                    {a.attempt_no === 3
+                <section
+                  className="paper coach"
+                  aria-busy={!!a.preview && !a.result.failed}
+                >
+                  {a.preview && !a.result.failed && (
+                    <FeedbackProgress type={a.result.type} repeat={a.attempt_no === 3} />
+                  )}
+                  {a.result.strength_ko && <b>{a.result.strength_ko}</b>}
+                  {a.result.feedback_ko && <p>
+                    {a.preview || a.attempt_no === 3
                       ? ""
                       : a.result.grammar_ok
                         ? "표현 가이드 · "
                         : "문법 가이드 · "}
                     {a.result.feedback_ko}
-                  </p>
+                  </p>}
+                  {a.result.failed && (
+                    <p>피드백을 끝까지 받지 못했어요. 아래에서 다시 받아 보세요.</p>
+                  )}
+                  <AnswerScore
+                    score={a.result.score}
+                    previous={a.attempt_no === 2 ? answers[0]?.result.score : null}
+                  />
                   {a.result.upgrade_en && (
                     <div className="upgrade">
                       <b>더 자연스럽게</b>
@@ -553,21 +611,6 @@ export function Conversation() {
                 </section>
               </React.Fragment>
             ))}
-            {live && (
-              <>
-                <section className="paper mine">
-                  <b>내 답변</b>
-                  <p>{live.text}</p>
-                </section>
-                <section className="paper coach" aria-busy="true">
-                  <b>{live.strength_ko || "답변을 살펴보고 있어요"}</b>
-                  <p>
-                    {live.feedback_ko}
-                    <span className="typing" aria-hidden="true" />
-                  </p>
-                </section>
-              </>
-            )}
             {data.rewards?.[q.key] > 0 && (
               <div className="paper coin-win">
                 🪙 이번 문제 +{data.rewards[q.key]}코인 · 이번 주 회화{" "}
@@ -575,14 +618,11 @@ export function Conversation() {
               </div>
             )}
             {clip && !record && busy !== "마이크 준비 중" && (
-              <audio
-                ref={replay}
-                controls
-                src={clip}
-                onPlay={() => {
-                  sounds.stop();
-                  player.current?.pause();
-                }}
+              <RecordingPlayer
+                mediaRef={replay}
+                src={clip.src}
+                durationHint={clip.duration}
+                onPlay={() => player.current?.pause()}
               />
             )}
             {q.repeat && (
@@ -607,7 +647,7 @@ export function Conversation() {
               >
                 ▷ 다시 듣기
               </button>
-              {(answers.length < 2 || q.repeat) && !q.pending && (
+              {!passed && (answers.length < 2 || q.repeat) && !pending && (
                 <button className="primary mic" onClick={toggle}>
                   {record ? "■ 정지" : "● 녹음"}
                 </button>
@@ -616,6 +656,11 @@ export function Conversation() {
                 도움말
               </button>
             </fieldset>
+            {retryClip && !record && (
+              <button disabled={!!busy} onClick={() => send(retryClip)}>
+                녹음 다시 보내기
+              </button>
+            )}
             {hint && (
               <p className="paper">
                 {answers[0]?.result.next_goal_ko ||
@@ -623,8 +668,12 @@ export function Conversation() {
               </p>
             )}
 
-            {answers.length < 2 || q.repeat ? (
-              q.pending || msg.includes("보관했어요") ? (
+            {passed ? (
+              <button disabled={!!busy} className="primary" onClick={next}>
+                {idx + 1 === data.questions.length ? "결과 보기" : "다음 문제 ›"}
+              </button>
+            ) : answers.length < 2 || q.repeat ? (
+              pending ? (
                 <button disabled={!!busy} onClick={() => send()}>
                   피드백 다시 받기
                 </button>
@@ -648,10 +697,6 @@ export function Conversation() {
                     const d = await api("reveal", params());
                     set(d);
                     reveal(true);
-                    const duration = sounds.play("reward");
-                    if (duration)
-                      await new Promise((resolve) => setTimeout(resolve, duration));
-                    if (!alive.current) return;
                     await speak(q, d, true);
                   })
                 }
@@ -686,8 +731,9 @@ export function Conversation() {
             )}
           </>
         )}
-        <p ref={feedbackEnd} role="status">
-          {live ? "" : busy || msg}
+        <p className={showStatus && busy ? "waiting-status" : undefined} role="status" aria-atomic="true">
+          {showStatus && busy && <span className="waiting-spinner" aria-hidden="true" />}
+          {showStatus && (busy || msg)}
         </p>
       </div>
     </main>

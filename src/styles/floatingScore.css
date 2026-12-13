@@ -1,0 +1,55 @@
+.score-space {
+  height: 44px;
+}
+
+.lesson .mine {
+  scroll-margin-top: 68px;
+}
+
+.floating-score {
+  position: fixed;
+  z-index: 15;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 2px solid white;
+  border-radius: 26px;
+  background: linear-gradient(115deg, #233d99, #5b32c3);
+  box-shadow: 0 5px 16px #172d732e;
+  color: white;
+  font: 700 13px/1.2 "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.floating-score > strong,
+.floating-score > span:first-child {
+  color: #ffe477;
+  font-size: 21px;
+}
+
+.score-burst {
+  position: absolute;
+  top: 100%;
+  right: -10px;
+  width: 240px;
+  height: 170px;
+}
+
+.score-gain {
+  position: absolute;
+  right: 20px;
+  top: 8px;
+  padding: 5px 12px;
+  border-radius: 18px;
+  color: #291461;
+  background: #ffdd62;
+  font-size: 18px;
+}
+
+.score-gain:not(:only-child) {
+  display: none;
+}

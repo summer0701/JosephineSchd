@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { hasValidLoginSession } from "../utils/loginSession";
 
 import { loginStudent } from "../utils/lesson";
@@ -34,6 +34,12 @@ const loginFallbackStyles = `
     width: 100%; padding: 14px 16px; border: 0; border-radius: 14px;
     background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     color: #fff; font-size: 1rem; font-weight: 700; cursor: pointer;
+  }
+  .login-preview-link {
+    display: inline-block;
+    margin-top: 20px;
+    color: #54369e;
+    text-underline-offset: 4px;
   }
   @media (max-width: 480px) {
     .login-page { padding: 20px 14px; }
@@ -103,6 +109,11 @@ function Login() {
             {isSubmitting ? "확인 중..." : "로그인"}
           </button>
         </form>
+        {process.env.NODE_ENV === "development" && (
+          <Link className="login-preview-link" to="/recording-preview">
+            녹음 플레이어 미리보기
+          </Link>
+        )}
       </div>
     </div>
   );

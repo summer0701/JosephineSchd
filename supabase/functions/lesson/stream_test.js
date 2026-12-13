@@ -40,6 +40,40 @@ Deno.test(
     );
   },
 );
+Deno.test("Completion stops at DONE even if the connection stays open", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(
+        'data: {"usage":{"total_tokens":42}}\n\ndata: [DONE]\n\n',
+      ));
+    },
+  });
+  const result = await completion(new Response(body), () => {});
+  assert.equal(result.usage.total_tokens, 42);
+});
+Deno.test("Structured tool results stream feedback without exposing example fields", async () => {
+  const parts = [
+    '{"strength_ko":"좋아요","feedback_ko":"좋은',
+    ' 표현이에요","example_en":"Hidden example."}',
+  ];
+  const body = parts.map((args) =>
+    "data: " + JSON.stringify({
+      choices: [{ delta: { tool_calls: [{ function: { arguments: args } }] } }],
+    }) + "\n\n"
+  ).join("") + 'data: {"usage":{"total_tokens":42}}\n\ndata: [DONE]\n\n';
+  const events = [];
+  const result = await completion(
+    new Response(body),
+    (event) => events.push(event),
+    (delta) => delta?.tool_calls?.[0]?.function?.arguments,
+  );
+  assert.deepEqual(events.at(-1), {
+    type: "feedback",
+    strength_ko: "좋아요",
+    feedback_ko: "좋은 표현이에요",
+  });
+  assert.equal(result.choices[0].message.content, parts.join(""));
+});
 Deno.test("Transcript precedes feedback and final result", async () => {
   const response = streamResponse(
     (emit) => {

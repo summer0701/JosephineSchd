@@ -10,6 +10,7 @@ import ScheduleDetail from "./pages/ScheduleDetail";
 import Login from "./pages/Login";
 import Flashcards from "./pages/Flashcards";
 import GrowthStats from "./pages/GrowthStats";
+import RecordingPlayback from "./pages/RecordingPlayback";
 import { hasValidLoginSession } from "./utils/loginSession";
 import "./App.css";
 import {Homework,Conversation} from "./pages/Conversation";
@@ -28,6 +29,7 @@ function ProtectedLayout() {
   }
 
   if(location.pathname === "/conversation") return <Conversation />;
+  if (location.pathname === "/recording-playback") return <RecordingPlayback />;
   if (location.pathname === "/flashcards") {
     return (
       <>
@@ -82,6 +84,12 @@ function App() {
       <Routes>
         <Route path="/" element={<Login />} />
         <Route path="/admin" element={<Admin />} />
+        {process.env.NODE_ENV === "development" && (
+          <Route path="/recording-preview" element={<RecordingPlayback sample={{
+            src: require("./assets/recording-sample.mp3"),
+            name: "영어 말하기 연습 · 예시 녹음",
+          }} />} />
+        )}
         <Route path="/*" element={<ProtectedLayout />} />
       </Routes>
     </Router>

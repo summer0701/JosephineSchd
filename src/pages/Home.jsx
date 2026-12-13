@@ -123,10 +123,6 @@ const playTone = (frequency, duration, type = "sine") => {
   };
 };
 
-const playStartSound = () => {
-  playTone(660, 0.12, "sine");
-};
-
 const playSuccessSound = () => {
   playTone(784, 0.12, "sine");
   window.setTimeout(() => playTone(1046, 0.16, "sine"), 120);
@@ -447,7 +443,6 @@ function Home() {
     recognitionRef.current = recognition;
 
     try {
-      playStartSound();
       recognition.start();
     } catch (error) {
       console.error("STT 시작 오류:", error);

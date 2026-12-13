@@ -66,9 +66,10 @@ Deno.test({
       await db`insert into apps.lesson_teachers values(${teacher},${cls})`;
       let auth = teacher,
         correct = false,
+        feedbackRequests = 0,
         stt = 0,
         tts = 0;
-      globalThis.fetch = (url, options) => {
+      globalThis.fetch = async (url, options) => {
         if (url.includes("docs.google.com")) {
           if (new URL(url).searchParams.get("tq") === "select A,B,C")
             return new Response(
@@ -139,35 +140,55 @@ Deno.test({
           tts++;
           return new Response("audio");
         }
-        if (url.includes("deepseek"))
+        if (url.includes("deepseek")) {
+          feedbackRequests++;
+          const request = JSON.parse(options.body);
+          const feedback = {
+            accepted: correct,
+            grammar_level: correct ? 4 : 2,
+            relevance_level: 4,
+            detail_level: correct ? 2 : 3,
+            grammar_ok: correct,
+            weakness_tags: correct ? [] : ["past_tense"],
+            strength_ko: "좋아요",
+            feedback_ko: "과거형 가이드",
+            next_goal_ko: "다음 목표",
+            upgrade_ko: "점심에 밥을 먹었어요.",
+            example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
+            upgrade_en: "I ate rice for lunch.",
+            example_en: correct ? "I ate rice." : "I went to the park.",
+          };
+          if (url.includes("/beta/")) {
+            const tool = request.tools[0].function;
+            assert.equal(tool.strict, true);
+            assert.equal(request.tool_choice.function.name, tool.name);
+            if (correct && request.stream) {
+              return Response.json({ error: "unsupported schema" }, { status: 400 });
+            }
+            const { accepted, grammar_ok, weakness_tags, upgrade_ko, upgrade_en, ...fields } =
+              feedback;
+            const answer_review = { outcome: accepted ? "accepted" : "grammar_error" };
+            if (grammar_ok) Object.assign(answer_review, { upgrade_en, upgrade_ko });
+            if (!accepted) Object.assign(answer_review, { weakness_tags });
+            return Response.json({
+              usage: { total_tokens: 42 },
+              choices: [{
+                message: { tool_calls: [{
+                  function: { name: tool.name, arguments: JSON.stringify({ ...fields, answer_review }) },
+                }] },
+              }],
+            });
+          }
+          assert.equal(request.response_format.type, "json_object");
           return Response.json({
             usage: { total_tokens: 42 },
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    accepted: correct,
-                    grammar_level: correct ? 4 : 2,
-                    relevance_level: 4,
-                    detail_level: 3,
-                    grammar_ok: correct,
-                    weakness_tags: correct ? [] : ["past_tense"],
-                    strength_ko: "좋아요",
-                    feedback_ko: "과거형 가이드",
-                    next_goal_ko: "다음 목표",
-                    upgrade_ko: "점심에 밥을 먹었어요.",
-                    example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
-                    upgrade_en: "I ate rice for lunch.",
-                    example_en: correct ? "I ate rice." : "I went to the park.",
-                  }),
-                },
-              },
-            ],
+            choices: [{ message: { content: JSON.stringify(feedback) } }],
           });
+        }
         throw Error("unexpected request");
       };
       let device;
-      const send = (action, params = {}) =>
+      const send = (action, params = {}, emit) =>
         dispatch(
           new Request("https://mock", {
             method: "POST",
@@ -177,6 +198,7 @@ Deno.test({
             },
             body: JSON.stringify({ action, cls, name: "Kim", ...params }),
           }),
+          emit,
         );
       const names = ["Kim", "Lee", "Park", "Choi", "Han", "Jin", "Shin", "Yu"];
       const { issued } = await send("invite", { names });
@@ -263,18 +285,22 @@ Deno.test({
       ])
         v.setUint16(i, n, true);
       bytes.fill(3, 44);
-      const attempt = (number) =>
+      const attempt = (number, emit) =>
         send("attempt", {
           number,
           key,
           assignment,
           request: crypto.randomUUID(),
           wav: encodeBase64(bytes),
-        });
+        }, emit);
       await assert.rejects(() =>
         send("audio", { answer: true, key, assignment }),
       );
-      await attempt(1);
+      const stages = [];
+      await attempt(1, ({ type }) => stages.push(type));
+      assert.deepEqual(stages, [
+        "received", "recognizing", "saving_transcript", "transcript", "saving", "saved",
+      ]);
       await attempt(1);
       assert.equal(stt, 1);
       await assert.rejects(() => send("reveal", { key, assignment }));
@@ -300,18 +326,27 @@ Deno.test({
       auth = student;
       key = start.questions[1].key;
       correct = true;
-      await attempt(1);
-      await attempt(2);
-      await assert.rejects(() => attempt(3));
-      await send("reveal", { key, assignment });
+      const feedbackBeforeRetry = feedbackRequests;
+      const recordingsBeforeRetry = stt;
+      const passed = await attempt(1, () => {});
+      assert.equal(feedbackRequests - feedbackBeforeRetry, 2);
+      assert.equal(stt - recordingsBeforeRetry, 1);
+      assert.equal(passed.attempts.find((a) => a.question_id === key).result.score.total, 90);
+      assert.equal(passed.questions[1].passed, true);
+      assert.equal(passed.questions[1].repeat, false);
+      assert.equal(passed.rewards[key], 4);
+      assert.equal((await attempt(1)).coins, 7);
+      await assert.rejects(() => attempt(2));
+      await db`delete from apps.conversation_progress where assignment_id=${assignment} and question_id=${key}`;
+      assert.equal((await send("start")).done.length, 2);
       assert.equal((await send("stats")).summary.done, 2);
-      assert.equal((await send("reveal", { key, assignment })).coins, 7);
+      assert.equal((await send("start")).coins, 7);
       assert.equal((await send("stats")).summary.balance, 7);
       auth = teacher;
       const admin = (await send("admin")).rows.find((x) => x.name === "Kim");
       assert.equal(admin.parent.status, "stale");
       assert.equal(admin.summary.repeats, 1);
-      assert.deepEqual(admin.summary.second, [1, 2]);
+      assert.deepEqual(admin.summary.second, [0, 1]);
       await assert.rejects(() => send("login", { password: "wrong" }));
       await assert.rejects(() => send("login", { name: "Dup", password: "1" }));
       const fresh = await send("login", {
