@@ -97,11 +97,16 @@ function needsRepeat(prior) {
 function example(prior) {
   return prior.find((x) => x.attempt_no === 2)?.result.example_en;
 }
-export function reward(prior, repeat) {
-  const best = Math.max(
+function bestScore(prior) {
+  return Math.max(
+    0,
     ...prior.slice(0, 2).map((a) => a.result.score?.total ?? 0),
   );
-  return 2 + (best >= 90 ? 2 : best >= 80 ? 1 : 0) + Number(repeat);
+}
+const passingScore = 90;
+export function reward(prior, repeat) {
+  const best = bestScore(prior);
+  return 2 + (best >= passingScore ? 2 : best >= 80 ? 1 : 0) + Number(repeat);
 }
 async function complete(sql, id, a, k, prior, repeat) {
   await sql`insert into apps.conversation_progress(student_id,assignment_id,question_id,coins) values(${id},${a},${k},${reward(prior, repeat)}) on conflict do nothing`;
@@ -160,6 +165,8 @@ async function attempt(s, a, w, q, prior, b, emit) {
         await sql`update apps.conversation_attempts set result=${sql.json(result)},status='done',updated_at=now() where request_id=${b.request} returning request_id`;
       ensure(rows.length);
       if (n === 3) await complete(sql, id, a, k, prior, true);
+      else if (result.score?.total >= passingScore)
+        await complete(sql, id, a, k, [...prior, { attempt_no: n, result }], false);
       await update(sql, id, a, w);
     });
     emit?.({ type: "saved" });
@@ -205,8 +212,12 @@ export async function student(s, w, b, emit) {
     }
     ensure(q.sort_order <= done.length);
     if (b.action === "attempt") {
-      if (!prior.some((x) => x.attempt_no === b.number))
+      if (!prior.some((x) => x.attempt_no === b.number)) {
+        if (!done.includes(b.key) && bestScore(prior) >= passingScore)
+          return student(s, w, { action: "start" });
+        ensure(!done.includes(b.key), "이미 마친 문제예요. 다음 문제로 넘어가 주세요.");
         await attempt(s, a, w, q, prior, b, emit);
+      }
     } else if (b.action === "reveal") {
       ensure(prior.length === 2);
       if (!needsRepeat(prior) && !done.includes(b.key))
@@ -217,6 +228,18 @@ export async function student(s, w, b, emit) {
     } else throw new Notice("잘못된 요청입니다.");
     return student(s, w, { action: "start" });
   }
+  // A high score saved before automatic completion still counts on resume.
+  const current = questions[done.length];
+  if (current) {
+    const prior = attempts.filter((x) => x.question_id === current.question_id);
+    if (bestScore(prior) >= passingScore) {
+      await db.begin(async (sql) => {
+        await complete(sql, id, a, current.question_id, prior, false);
+        await update(sql, id, a, w);
+      });
+      return student(s, w, { action: "start" });
+    }
+  }
   const pending =
     await db`select question_id from apps.conversation_attempts where student_id=${id} and assignment_id=${a} and status!='done' and transcript is not null`;
   return {
@@ -226,13 +249,15 @@ export async function student(s, w, b, emit) {
     scores: scoreChange(attempts),
     questions: questions.map(({ question_id, english, korean }) => {
       const prior = attempts.filter((x) => x.question_id === question_id);
+      const passed = bestScore(prior) >= passingScore;
       return {
         key: question_id,
         english,
         korean,
         answer: example(prior),
         meaning: prior.find((x) => x.attempt_no === 2)?.result.example_ko,
-        repeat: needsRepeat(prior),
+        passed,
+        repeat: !passed && needsRepeat(prior),
         pending: pending.some((x) => x.question_id === question_id),
       };
     }),

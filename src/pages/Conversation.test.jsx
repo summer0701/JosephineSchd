@@ -16,6 +16,71 @@ jest.mock("../utils/conversationSounds", () => ({
   createConversationSounds: () => ({ prepare() {}, close() {}, play() {} }),
 }));
 
+test.each([1, 2])("a score of 90 on attempt %i skips the sample answer", async (number) => {
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const originalRevokeURL = URL.revokeObjectURL;
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  const originalCrypto = global.crypto;
+  const scroll = jest.spyOn(window, "scrollTo").mockImplementation(() => {});
+  URL.revokeObjectURL = jest.fn();
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  global.crypto = { randomUUID: () => "request" };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (label) => act(async () => {
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent.includes(label)).click();
+  });
+  const question = { key: "q", english: "What did you do?" };
+  const nextQuestion = { key: "next", english: "What did you eat?" };
+  const questions = number === 1 ? [question, nextQuestion] : [question];
+  const prior = number === 1 ? [] : [{
+    question_id: "q", attempt_no: 1, transcript: "I go.", result: {},
+  }];
+  api.mockImplementation((action) => {
+    if (action === "start") return {
+      questions: [{ ...question, pending: true }, ...questions.slice(1)],
+      attempts: prior,
+      done: [],
+    };
+    if (action === "attempt") return {
+      questions: [{ ...question, passed: true }, ...questions.slice(1)],
+      attempts: [...prior, {
+        question_id: "q", attempt_no: number, transcript: "I went home.",
+        result: { score: { total: 90, grammar: 40, relevance: 40, detail: 10 } },
+      }],
+      done: ["q"],
+      coins: 4,
+    };
+    throw Error("audio unavailable");
+  });
+  try {
+    await act(async () => root.render(<Conversation />));
+    await click("이어하기");
+    await click("피드백 다시 받기");
+    expect(host.textContent).not.toContain("모범답안 보기");
+    if (number === 1) {
+      expect(host.textContent).toContain(nextQuestion.english);
+      expect(api).toHaveBeenCalledWith("audio", expect.objectContaining({
+        key: nextQuestion.key, answer: false,
+      }), "student", null, undefined);
+    } else {
+      expect(host.textContent).toContain("1문제를 모두 마쳤어요");
+      expect(host.textContent).toContain("4코인");
+      await click("표현 다시 보기");
+      expect(host.textContent).not.toContain("● 녹음");
+      expect(host.textContent).not.toContain("모범답안");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    URL.revokeObjectURL = originalRevokeURL;
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    global.crypto = originalCrypto;
+    scroll.mockRestore();
+    delete global.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
+
 test("second transcript and feedback stay visible through interruption, retry and reveal", async () => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   window.scrollTo = jest.fn();

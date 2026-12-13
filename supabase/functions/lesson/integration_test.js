@@ -149,7 +149,7 @@ Deno.test({
                     accepted: correct,
                     grammar_level: correct ? 4 : 2,
                     relevance_level: 4,
-                    detail_level: 3,
+                    detail_level: correct ? 2 : 3,
                     grammar_ok: correct,
                     weakness_tags: correct ? [] : ["past_tense"],
                     strength_ko: "좋아요",
@@ -305,18 +305,23 @@ Deno.test({
       auth = student;
       key = start.questions[1].key;
       correct = true;
-      await attempt(1);
-      await attempt(2);
-      await assert.rejects(() => attempt(3));
-      await send("reveal", { key, assignment });
+      const passed = await attempt(1);
+      assert.equal(passed.attempts.find((a) => a.question_id === key).result.score.total, 90);
+      assert.equal(passed.questions[1].passed, true);
+      assert.equal(passed.questions[1].repeat, false);
+      assert.equal(passed.rewards[key], 4);
+      assert.equal((await attempt(1)).coins, 7);
+      await assert.rejects(() => attempt(2));
+      await db`delete from apps.conversation_progress where assignment_id=${assignment} and question_id=${key}`;
+      assert.equal((await send("start")).done.length, 2);
       assert.equal((await send("stats")).summary.done, 2);
-      assert.equal((await send("reveal", { key, assignment })).coins, 7);
+      assert.equal((await send("start")).coins, 7);
       assert.equal((await send("stats")).summary.balance, 7);
       auth = teacher;
       const admin = (await send("admin")).rows.find((x) => x.name === "Kim");
       assert.equal(admin.parent.status, "stale");
       assert.equal(admin.summary.repeats, 1);
-      assert.deepEqual(admin.summary.second, [1, 2]);
+      assert.deepEqual(admin.summary.second, [0, 1]);
       await assert.rejects(() => send("login", { password: "wrong" }));
       await assert.rejects(() => send("login", { name: "Dup", password: "1" }));
       const fresh = await send("login", {

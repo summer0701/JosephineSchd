@@ -304,6 +304,7 @@ export function Conversation() {
       }]
     : answers;
   const pending = q?.pending || live?.failed || msg.includes("보관했어요");
+  const passed = q?.passed && data.done.includes(q.key);
   const showStatus = !live?.text || live.failed;
   useEffect(() => {
     alive.current = true;
@@ -427,6 +428,11 @@ export function Conversation() {
       set(d);
       setLive(null);
       show(false);
+      if (d.questions[idx].passed && d.done.includes(q.key)) {
+        wait("다음 문제를 준비하고 있어요");
+        await advance(d);
+        return;
+      }
       wait("재생을 준비하고 있어요");
       if (d.done.includes(q.key)) sounds.play("reward");
       else if (answers.length === 1 && !d.questions[idx].repeat)
@@ -492,13 +498,13 @@ export function Conversation() {
       wait("");
     }
   }
-  function next() {
+  async function advance(d) {
     player.current?.pause();
     replay.current?.pause();
     save("");
     show(false);
     say("");
-    if (idx + 1 === data.questions.length) {
+    if (idx + 1 === d.questions.length) {
       sounds.prepare();
       sounds.play("finish");
       end(true);
@@ -506,7 +512,10 @@ export function Conversation() {
     }
     reveal(false);
     move(idx + 1);
-    run("질문 준비 중", () => speak(data.questions[idx + 1]));
+    await speak(d.questions[idx + 1], d);
+  }
+  function next() {
+    run("질문 준비 중", () => advance(data));
   }
   return (
     <main className="lesson">
@@ -533,13 +542,13 @@ export function Conversation() {
         ) : !data ? (
           <section className="paper center">
             <Art />
-            <h2>영어로 두 번 말해 봐요</h2>
+            <h2>영어로 답해 봐요</h2>
             <p>
-              질문을 듣고 답하면 한국어로 힌트를 줄게요. 두 번 모두 어려우면 AI
-              모범답안을 듣고 한 번 따라 말해요.
+              질문을 듣고 답하면 한국어로 힌트를 줄게요. 90점 이상이면 바로 다음
+              문제로 넘어가요. 두 번 모두 어려우면 AI 모범답안을 듣고 한 번 따라 말해요.
             </p>
             <p>
-              한 문제를 마치면 2코인! 두 답변 중 최고점이 80점 이상이면 +1코인,
+              한 문제를 마치면 2코인! 답변 최고점이 80점 이상이면 +1코인,
               90점 이상이면 +2코인이에요. 두 번 모두 어려웠다면 따라 말하기를
               마치고 +1코인을 받아요.
             </p>
@@ -666,7 +675,7 @@ export function Conversation() {
               >
                 ▷ 다시 듣기
               </button>
-              {(answers.length < 2 || q.repeat) && !pending && (
+              {!passed && (answers.length < 2 || q.repeat) && !pending && (
                 <button className="primary mic" onClick={toggle}>
                   {record ? "■ 정지" : "● 녹음"}
                 </button>
@@ -687,7 +696,11 @@ export function Conversation() {
               </p>
             )}
 
-            {answers.length < 2 || q.repeat ? (
+            {passed ? (
+              <button disabled={!!busy} className="primary" onClick={next}>
+                {idx + 1 === data.questions.length ? "결과 보기" : "다음 문제 ›"}
+              </button>
+            ) : answers.length < 2 || q.repeat ? (
               pending ? (
                 <button disabled={!!busy} onClick={() => send()}>
                   피드백 다시 받기
