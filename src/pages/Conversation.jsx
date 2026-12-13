@@ -12,6 +12,7 @@ import {
 } from "../utils/lesson";
 import { clearLoginSession } from "../utils/loginSession";
 import { fetchStudentCoin } from "../components/Navigation";
+import { createConversationSounds } from "../utils/conversationSounds";
 
 export function Art({ n = 0 }) {
   return (
@@ -247,6 +248,8 @@ export function LessonStats({ records }) {
   );
 }
 export function Conversation() {
+  const [sounds] = useState(createConversationSounds);
+  const [soundOn, setSoundOn] = useState(sounds.enabled);
   const [auth, setAuth] = useState(logged()),
     [data, set] = useState(),
     [idx, move] = useState(0),
@@ -271,12 +274,13 @@ export function Conversation() {
     alive.current = true;
     return () => {
       alive.current = false;
+      sounds.close();
       clearTimeout(timer.current);
       player.current?.pause();
       mic.current?.stream.getTracks().forEach((t) => t.stop());
       URL.revokeObjectURL(last.current);
     };
-  }, []);
+  }, [sounds]);
   useEffect(() => {
     if (live?.text || answers.length)
       feedbackEnd.current?.scrollIntoView({
@@ -286,6 +290,7 @@ export function Conversation() {
     else window.scrollTo(0, 0);
   }, [idx, answers.length, finish, live?.text]);
   async function run(label, fn) {
+    sounds.prepare();
     wait(label);
     say("");
     try {
@@ -314,6 +319,14 @@ export function Conversation() {
       if (!alive.current) return;
       const a = new Audio("data:audio/mpeg;base64," + mp3);
       player.current = a;
+      sounds.stop();
+      const current = d.questions.find((item) => item.key === question.key);
+      const count = d.attempts.filter((item) => item.question_id === question.key).length;
+      if (current && !current.pending && (count < 2 || current.repeat)) {
+        a.onended = () => {
+          if (alive.current && player.current === a) sounds.play("ready");
+        };
+      }
       await a.play();
     } catch {
       say("소리를 재생할 수 없어요. 글을 읽고 계속할 수 있어요.");
@@ -352,6 +365,9 @@ export function Conversation() {
       }
       set(d);
       show(false);
+      if (d.done.includes(q.key)) sounds.play("reward");
+      else if (answers.length === 1 && !d.questions[idx].repeat)
+        sounds.play("feedback");
       if (answers.length === 0) await speak(q, d);
       if (answers.length === 1) {
         if (d.questions[idx].repeat) {
@@ -367,12 +383,19 @@ export function Conversation() {
       return;
     }
     player.current?.pause();
+    player.current = null;
     replay.current?.pause();
+    sounds.prepare();
     let stream;
     wait("마이크 준비 중");
     say("");
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Finish the cue before opening the recording so it stays out of the answer.
+      const duration = sounds.play("start");
+      if (duration)
+        await new Promise((resolve) => setTimeout(resolve, duration + 50));
+      sounds.stop();
       if (!alive.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -385,6 +408,7 @@ export function Conversation() {
         clearTimeout(timer.current);
         stream.getTracks().forEach((t) => t.stop());
         if (!alive.current) return;
+        sounds.play("stop");
         rec(false);
         const blob = new Blob(chunks, { type: m.mimeType });
         URL.revokeObjectURL(last.current);
@@ -406,10 +430,13 @@ export function Conversation() {
   }
   function next() {
     player.current?.pause();
+    replay.current?.pause();
     save("");
     show(false);
     say("");
     if (idx + 1 === data.questions.length) {
+      sounds.prepare();
+      sounds.play("finish");
       end(true);
       return;
     }
@@ -421,6 +448,16 @@ export function Conversation() {
     <main className="lesson">
       <div className="lesson-wrap">
         <Header title="영어회화 숙제">
+          {auth && (
+            <button
+              aria-label="회화 효과음"
+              aria-pressed={soundOn}
+              disabled={record || busy === "마이크 준비 중"}
+              onClick={() => setSoundOn(sounds.toggle())}
+            >
+              {soundOn ? "🔊" : "🔇"}
+            </button>
+          )}
           {q && !finish && (
             <b>
               {idx + 1} / {data.questions.length} 문제
@@ -537,12 +574,15 @@ export function Conversation() {
                 {data.coins}코인
               </div>
             )}
-            {clip && !record && (
+            {clip && !record && busy !== "마이크 준비 중" && (
               <audio
                 ref={replay}
                 controls
                 src={clip}
-                onPlay={() => player.current?.pause()}
+                onPlay={() => {
+                  sounds.stop();
+                  player.current?.pause();
+                }}
               />
             )}
             {q.repeat && (
@@ -608,6 +648,10 @@ export function Conversation() {
                     const d = await api("reveal", params());
                     set(d);
                     reveal(true);
+                    const duration = sounds.play("reward");
+                    if (duration)
+                      await new Promise((resolve) => setTimeout(resolve, duration));
+                    if (!alive.current) return;
                     await speak(q, d, true);
                   })
                 }
