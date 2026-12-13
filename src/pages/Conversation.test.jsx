@@ -78,7 +78,7 @@ test("a recorded answer uses the custom player with a recording duration", async
   }
 });
 
-test.each([1, 2])("a score of 90 on attempt %i skips the sample answer", async (number) => {
+test.each([[1, 90], [2, 95]])("attempt %i with %i points stays on feedback until the student continues", async (number, score) => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   const originalRevokeURL = URL.revokeObjectURL;
   const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
@@ -109,7 +109,14 @@ test.each([1, 2])("a score of 90 on attempt %i skips the sample answer", async (
       questions: [{ ...question, passed: true }, ...questions.slice(1)],
       attempts: [...prior, {
         question_id: "q", attempt_no: number, transcript: "I went home.",
-        result: { score: { total: 90, grammar: 40, relevance: 40, detail: 10 } },
+        result: {
+          score: { total: score, grammar: 40, relevance: 40, detail: score - 80 },
+          strength_ko: "과거형을 정확하게 썼어요.",
+          feedback_ko: "무엇을 했는지 분명하게 답했어요.",
+          grammar_ok: true,
+          upgrade_en: "I went home after school.",
+          upgrade_ko: "학교가 끝나고 집에 갔어요.",
+        },
       }],
       done: ["q"],
       coins: 4,
@@ -120,13 +127,26 @@ test.each([1, 2])("a score of 90 on attempt %i skips the sample answer", async (
     await act(async () => root.render(<Conversation />));
     await click("이어하기");
     await click("피드백 다시 받기");
+    expect(host.textContent).toContain(question.english);
+    expect(host.querySelector(".answer-score").textContent).toContain(`${score}점`);
+    expect(host.textContent).toContain("과거형을 정확하게 썼어요.");
+    expect(host.textContent).toContain("무엇을 했는지 분명하게 답했어요.");
+    expect(host.textContent).toContain("I went home after school.");
+    expect(host.textContent).not.toContain("● 녹음");
     expect(host.textContent).not.toContain("모범답안 보기");
     if (number === 1) {
+      expect(host.textContent).not.toContain(nextQuestion.english);
+      expect(api).not.toHaveBeenCalledWith("audio", expect.objectContaining({
+        key: nextQuestion.key,
+      }), "student", null, undefined);
+      await click("다음 문제");
       expect(host.textContent).toContain(nextQuestion.english);
       expect(api).toHaveBeenCalledWith("audio", expect.objectContaining({
         key: nextQuestion.key, answer: false,
       }), "student", null, undefined);
     } else {
+      expect(host.textContent).not.toContain("1문제를 모두 마쳤어요");
+      await click("결과 보기");
       expect(host.textContent).toContain("1문제를 모두 마쳤어요");
       expect(host.textContent).toContain("4코인");
       await click("표현 다시 보기");

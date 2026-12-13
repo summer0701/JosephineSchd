@@ -429,14 +429,11 @@ export function Conversation() {
       set(d);
       setLive(null);
       show(false);
-      if (d.questions[idx].passed && d.done.includes(q.key)) {
-        wait("다음 문제를 준비하고 있어요");
-        await advance(d);
-        return;
-      }
+      const completed = d.done.includes(q.key);
+      if (completed) sounds.play("reward");
+      if (completed && d.questions[idx].passed) return;
       wait("재생을 준비하고 있어요");
-      if (d.done.includes(q.key)) sounds.play("reward");
-      else if (answers.length === 1 && !d.questions[idx].repeat)
+      if (!completed && answers.length === 1 && !d.questions[idx].repeat)
         sounds.play("feedback");
       if (answers.length === 0) await speak(q, d);
       if (answers.length === 1) {
@@ -546,8 +543,9 @@ export function Conversation() {
             <Art />
             <h2>영어로 답해 봐요</h2>
             <p>
-              질문을 듣고 답하면 한국어로 힌트를 줄게요. 90점 이상이면 바로 다음
-              문제로 넘어가요. 두 번 모두 어려우면 AI 모범답안을 듣고 한 번 따라 말해요.
+              질문을 듣고 답하면 한국어로 피드백을 줄게요. 90점 이상이면
+              피드백을 읽고 다음 문제로 넘어갈 수 있어요. 두 번 모두 어려우면
+              AI 모범답안을 듣고 한 번 따라 말해요.
             </p>
             <p>
               한 문제를 마치면 2코인! 답변 최고점이 80점 이상이면 +1코인,
