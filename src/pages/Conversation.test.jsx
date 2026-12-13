@@ -10,11 +10,73 @@ jest.mock("../utils/lesson", () => ({
   submitAttempt: (params, emit) =>
     require("../utils/lesson").api("attempt", params, "student", emit),
   logged: () => true,
+  encodeRecording: async () => "encoded recording",
   withDeadline: (task) => task(),
 }));
 jest.mock("../utils/conversationSounds", () => ({
-  createConversationSounds: () => ({ prepare() {}, close() {}, play() {} }),
+  createConversationSounds: () => ({ prepare() {}, close() {}, play() {}, stop() {} }),
 }));
+
+test("a recorded answer uses the custom player with a recording duration", async () => {
+  const mediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  const originalRecorder = global.MediaRecorder;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const scroll = jest.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const clock = jest.spyOn(performance, "now");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const question = { key: "q", english: "What did you do?" };
+  const assignment = { questions: [question], attempts: [], done: [] };
+  const click = (label) => act(async () => {
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent.includes(label)).click();
+  });
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: async () => ({ getTracks: () => [] }) },
+  });
+  global.MediaRecorder = class {
+    mimeType = "audio/webm";
+    constructor(stream) { this.stream = stream; }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable({ data: new Blob(["recorded answer"]) });
+      this.onstop();
+    }
+  };
+  URL.createObjectURL = jest.fn(() => "blob:answer");
+  URL.revokeObjectURL = jest.fn();
+  api.mockImplementation(async (action) => {
+    if (action === "start" || action === "attempt") return assignment;
+    throw Error("audio unavailable");
+  });
+  try {
+    await act(async () => root.render(<Conversation />));
+    await click("이어하기");
+    clock.mockReturnValue(1000);
+    await click("● 녹음");
+    clock.mockReturnValue(4500);
+    await click("■ 정지");
+    const player = host.querySelector('[role="group"][aria-label="내 녹음"]');
+    expect(player.querySelector("audio").controls).toBe(false);
+    expect(player.querySelector("audio").getAttribute("src")).toBe("blob:answer");
+    expect(player.querySelector('input[type="range"]').max).toBe("3.5");
+    expect(player.textContent).toContain("0:00 / 0:03");
+  } finally {
+    await act(async () => root.unmount());
+    if (mediaDevices) Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+    else delete navigator.mediaDevices;
+    global.MediaRecorder = originalRecorder;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    clock.mockRestore();
+    scroll.mockRestore();
+    delete global.IS_REACT_ACT_ENVIRONMENT;
+  }
+});
 
 test.each([1, 2])("a score of 90 on attempt %i skips the sample answer", async (number) => {
   global.IS_REACT_ACT_ENVIRONMENT = true;

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import RecordingPlayer from "../components/RecordingPlayer";
 import { AnswerScore, ScoreSummary } from "../components/AnswerScore";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -472,6 +473,7 @@ export function Conversation() {
       const m = new MediaRecorder(stream),
         chunks = [];
       mic.current = m;
+      const startedAt = performance.now();
       m.ondataavailable = (e) => chunks.push(e.data);
       m.onstop = () => {
         clearTimeout(timer.current);
@@ -482,7 +484,7 @@ export function Conversation() {
         const blob = new Blob(chunks, { type: m.mimeType });
         URL.revokeObjectURL(last.current);
         last.current = URL.createObjectURL(blob);
-        save(last.current);
+        save({ src: last.current, duration: (performance.now() - startedAt) / 1000 });
         send(blob);
       };
       m.start();
@@ -643,10 +645,10 @@ export function Conversation() {
               </div>
             )}
             {clip && !record && busy !== "마이크 준비 중" && (
-              <audio
-                ref={replay}
-                controls
-                src={clip}
+              <RecordingPlayer
+                mediaRef={replay}
+                src={clip.src}
+                durationHint={clip.duration}
                 onPlay={() => {
                   sounds.stop();
                   player.current?.pause();
