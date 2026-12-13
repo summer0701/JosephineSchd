@@ -6,7 +6,7 @@ export async function completion(response, emit) {
     finished = false,
     last = "";
   const preview = { type: "feedback" };
-  for await (const chunk of response.body.pipeThrough(
+  chunks: for await (const chunk of response.body.pipeThrough(
     new TextDecoderStream(),
   )) {
     buffer += chunk;
@@ -17,7 +17,7 @@ export async function completion(response, emit) {
       const data = line.slice(5).trim();
       if (data === "[DONE]") {
         finished = true;
-        continue;
+        break chunks;
       }
       if (!data) continue;
       const frame = JSON.parse(data);

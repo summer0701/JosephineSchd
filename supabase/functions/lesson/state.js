@@ -146,6 +146,7 @@ async function attempt(s, a, w, q, prior, b, emit) {
       result.strength_ko =
         "두 번째에는 문법을 바르게 고쳤어요! " + result.strength_ko;
     }
+    emit?.({ type: "saving" });
     await db.begin(async (sql) => {
       const rows =
         await sql`update apps.conversation_attempts set result=${sql.json(result)},status='done',updated_at=now() where request_id=${b.request} returning request_id`;
@@ -153,6 +154,7 @@ async function attempt(s, a, w, q, prior, b, emit) {
       if (n === 3) await complete(sql, id, a, k, prior, true);
       await update(sql, id, a, w);
     });
+    emit?.({ type: "saved" });
   } catch (e) {
     await db`update apps.conversation_attempts set status='pending' where request_id=${b.request} and status='working'`;
     if (e instanceof Notice) throw e;

@@ -1,0 +1,100 @@
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { Conversation } from "./Conversation";
+import { api } from "../utils/lesson";
+
+jest.mock("react-router-dom", () => ({ Link: "a" }), { virtual: true });
+jest.mock("../components/Navigation", () => ({}));
+jest.mock("../utils/lesson", () => ({
+  api: jest.fn(),
+  submitAttempt: (params, emit) =>
+    require("../utils/lesson").api("attempt", params, "student", emit),
+  logged: () => true,
+  withDeadline: (task) => task(),
+}));
+jest.mock("../utils/conversationSounds", () => ({
+  createConversationSounds: () => ({ prepare() {}, close() {}, play() {} }),
+}));
+
+test("second transcript and feedback stay visible through interruption, retry and reveal", async () => {
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  window.scrollTo = jest.fn();
+  URL.revokeObjectURL = jest.fn();
+  const scroll = HTMLElement.prototype.scrollIntoView = jest.fn();
+  global.crypto = { randomUUID: () => "request" };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (text) => act(async () => {
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent.includes(text)).click();
+  });
+  const first = {
+    question_id: "q", attempt_no: 1, transcript: "I go.",
+    result: { strength_ko: "잘했어요", feedback_ko: "어제 일을 말해 봐요." },
+  };
+  const second = {
+    question_id: "q", attempt_no: 2, transcript: "I went.",
+    result: { strength_ko: "좋아요", feedback_ko: "과거형을 잘 썼어요." },
+  };
+  const question = { key: "q", english: "What did you do?" };
+  const saved = {
+    questions: [{ ...question, answer: "I went home." }],
+    attempts: [first, second], done: [],
+  };
+  let emit, finish, interrupt;
+  api.mockImplementation((action, params, role, onEvent) => {
+    if (action === "start") return {
+      questions: [{ ...question, pending: true }], attempts: [first], done: [],
+    };
+    if (action === "attempt") {
+      emit = onEvent;
+      return new Promise((resolve, reject) => {
+        finish = resolve;
+        interrupt = reject;
+      });
+    }
+    if (action === "reveal") return { ...saved, done: ["q"] };
+    throw Error("audio unavailable");
+  });
+  try {
+    await act(async () => root.render(<Conversation />));
+    await click("이어하기");
+    await click("피드백 다시 받기");
+    await act(async () => emit({ type: "transcript", text: second.transcript }));
+    const answer = host.querySelectorAll(".mine")[1];
+    expect(answer.querySelector('[lang="en"]').textContent).toBe(second.transcript);
+    expect(scroll.mock.instances.at(-1)).toBe(answer);
+    const progress = () => host.querySelector(".feedback-progress")?.textContent;
+    expect(progress()).toContain("AI 2/4");
+    expect(progress()).toContain("문법과 표현");
+    await act(async () => emit({ type: "feedback", feedback_ko: "과거형을" }));
+    expect(progress()).toContain("피드백을 작성");
+    await act(async () => interrupt(new TypeError("offline")));
+    expect(progress()).toBeUndefined();
+    expect(host.textContent).toContain("과거형을");
+    expect(host.textContent).toContain("끝까지 받지 못했어요");
+    await click("피드백 다시 받기");
+    await act(async () => emit({ type: "transcript", text: second.transcript }));
+    await act(async () => emit({ type: "saving" }));
+    expect(progress()).toContain("AI 3/4");
+    expect(progress()).toContain("저장하고 있어요");
+    await act(async () => emit({ type: "saved" }));
+    expect(progress()).toContain("AI 4/4");
+    expect(progress()).toContain("결과를 불러오고 있어요");
+    expect(host.textContent).toContain("과거형을");
+    await act(async () => finish(saved));
+    expect(progress()).toBeUndefined();
+    await click("모범답안 보기");
+    expect(host.querySelectorAll(".mine")).toHaveLength(2);
+    expect(host.querySelectorAll(".mine")[1]).toBe(answer);
+    expect(answer.nextElementSibling.textContent).toContain(second.result.feedback_ko);
+    expect(host.textContent).toContain(first.result.feedback_ko);
+    expect(host.textContent).toContain("I went home.");
+  } finally {
+    act(() => root.unmount());
+    delete global.IS_REACT_ACT_ENVIRONMENT;
+    delete HTMLElement.prototype.scrollIntoView;
+    delete global.crypto;
+    delete URL.revokeObjectURL;
+  }
+});

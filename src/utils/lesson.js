@@ -141,11 +141,67 @@ export async function readEvents(body, onEvent) {
     reader.releaseLock();
   }
 }
-export async function api(action, params = {}, role = "student", onEvent) {
+export async function withDeadline(task, ms, message) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(Error(message));
+        controller.abort();
+      }, ms);
+    });
+    return await Promise.race([task(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export async function submitAttempt(params, onEvent) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timeout = "응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요.";
+  let deadline, feedbackDeadline, check;
+  try {
+    return await new Promise((resolve, reject) => {
+      const expire = () => reject(Error(timeout));
+      deadline = setTimeout(expire, 60000);
+      // A saved attempt can be available even if the final stream event is lost.
+      async function checkSaved() {
+        try {
+          const data = await api("start", {}, "student", null, signal);
+          if (data.assignment === params.assignment && data.attempts.some(
+            (a) => a.question_id === params.key && a.attempt_no === params.number,
+          )) {
+            resolve(data);
+            return;
+          }
+        } catch {
+          // Keep the original stream alive if the status request fails.
+        }
+        if (!signal.aborted) check = setTimeout(checkSaved, 8000);
+      }
+      api("attempt", params, "student", (part) => {
+        if (part.type === "transcript" && check === undefined) {
+          check = setTimeout(checkSaved, 12000);
+          // Allow for the server's 24-second evaluation timeout and saving.
+          feedbackDeadline = setTimeout(expire, 32000);
+        }
+        onEvent(part);
+      }, signal).then(resolve, reject);
+    });
+  } finally {
+    clearTimeout(deadline);
+    clearTimeout(feedbackDeadline);
+    clearTimeout(check);
+    controller.abort();
+  }
+}
+export async function api(action, params = {}, role = "student", onEvent, signal) {
   if (!configured) throw Error("회화 서버를 준비 중이에요.");
   let s = JSON.parse(sessionStorage.getItem("lesson." + role) || "null");
   const headers = { apikey, "Content-Type": "application/json" };
-  if (onEvent) headers.Accept = "application/x-ndjson";
+  if (onEvent && typeof ReadableStream !== "undefined" && typeof TextDecoder !== "undefined")
+    headers.Accept = "application/x-ndjson";
   const key = deviceKey();
   const token = localStorage.getItem(key);
   if (role === "student" && !["login", "cards"].includes(action)) {
@@ -163,6 +219,7 @@ export async function api(action, params = {}, role = "student", onEvent) {
   }
   const r = await fetch(url + "/functions/v1/lesson", {
     method: "POST",
+    signal,
     headers,
     body: JSON.stringify({
       action,
@@ -174,8 +231,11 @@ export async function api(action, params = {}, role = "student", onEvent) {
   });
   const result =
     onEvent && r.headers.get("content-type")?.includes("application/x-ndjson")
-      ? await readEvents(r.body, onEvent)
+      ? await readEvents(r.body, (event) => {
+          if (!signal?.aborted) onEvent(event);
+        })
       : await r.json();
+  if (signal?.aborted) throw Error("요청이 취소됐어요.");
   if (result.relink) {
     if (localStorage.getItem(key) === token) localStorage.removeItem(key);
     throw Error(
@@ -195,39 +255,36 @@ export function period(w) {
   return [w, end].map((x) => x.slice(5).replace("-", ".")).join(" – ");
 }
 export async function encodeRecording(blob) {
-  const context = new AudioContext();
-  try {
-    const input = await context.decodeAudioData(await blob.arrayBuffer());
-    const n = Math.min(480000, Math.ceil(input.duration * 16000));
-    const offline = new OfflineAudioContext(1, n, 16000);
-    const source = offline.createBufferSource();
-    source.buffer = input;
-    source.connect(offline.destination);
-    source.start();
-    const samples = (await offline.startRendering()).getChannelData(0);
-    const bytes = new Uint8Array(44 + n * 2),
-      v = new DataView(bytes.buffer);
-    const label = (offset, x) => bytes.set(new TextEncoder().encode(x), offset);
-    label(0, "RIFF");
-    v.setUint32(4, 36 + 2 * n, true);
-    label(8, "WAVEfmt ");
-    v.setUint32(16, 16, true);
-    v.setUint16(20, 1, true);
-    v.setUint16(22, 1, true);
-    v.setUint32(24, 16000, true);
-    v.setUint32(28, 32000, true);
-    v.setUint16(32, 2, true);
-    v.setUint16(34, 16, true);
-    label(36, "data");
-    v.setUint32(40, n * 2, true);
-    samples.forEach((a, i) =>
-      v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, a)) * 32767, true),
-    );
-    let raw = "";
-    for (let i = 0; i < bytes.length; i += 8192)
-      raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    return btoa(raw);
-  } finally {
-    await context.close();
-  }
+  // Decoding offline avoids waiting for the phone's audio output after recording.
+  const context = new OfflineAudioContext(1, 1, 16000);
+  const input = await context.decodeAudioData(await blob.arrayBuffer());
+  const n = Math.min(480000, Math.ceil(input.duration * 16000));
+  const offline = new OfflineAudioContext(1, n, 16000);
+  const source = offline.createBufferSource();
+  source.buffer = input;
+  source.connect(offline.destination);
+  source.start();
+  const samples = (await offline.startRendering()).getChannelData(0);
+  const bytes = new Uint8Array(44 + n * 2),
+    v = new DataView(bytes.buffer);
+  const label = (offset, x) => bytes.set(new TextEncoder().encode(x), offset);
+  label(0, "RIFF");
+  v.setUint32(4, 36 + 2 * n, true);
+  label(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true);
+  v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  label(36, "data");
+  v.setUint32(40, n * 2, true);
+  samples.forEach((a, i) =>
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, a)) * 32767, true),
+  );
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(raw);
 }

@@ -40,6 +40,17 @@ Deno.test(
     );
   },
 );
+Deno.test("Completion stops at DONE even if the connection stays open", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(
+        'data: {"usage":{"total_tokens":42}}\n\ndata: [DONE]\n\n',
+      ));
+    },
+  });
+  const result = await completion(new Response(body), () => {});
+  assert.equal(result.usage.total_tokens, 42);
+});
 Deno.test("Transcript precedes feedback and final result", async () => {
   const response = streamResponse(
     (emit) => {
