@@ -1,11 +1,14 @@
-import { LOGIN_CLASS_KEY, LOGIN_USER_KEY } from "./loginSession";
+import {
+  saveLoginSession,
+  deviceKey,
+  LOGIN_CLASS_KEY,
+  LOGIN_USER_KEY,
+} from "./loginSession";
 const url = process.env.REACT_APP_SUPABASE_URL;
 const apikey = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY;
 export const configured = Boolean(url && apikey);
 export const name = () => localStorage.getItem(LOGIN_USER_KEY);
 export const studentClass = () => localStorage.getItem(LOGIN_CLASS_KEY);
-const deviceKey = () =>
-  "lesson.device." + JSON.stringify([studentClass(), name()]);
 export const logged = (role = "student") =>
   role === "student"
     ? !!localStorage.getItem(deviceKey())
@@ -14,12 +17,12 @@ export const forget = (role) =>
   role === "student"
     ? localStorage.removeItem(deviceKey())
     : sessionStorage.removeItem("lesson.teacher");
-export async function linkDevice(code) {
-  const key = deviceKey();
-  const result = await api("link", { code });
-  if (!result.device || key !== deviceKey())
-    throw Error("학생 정보를 확인한 뒤 다시 연결해 주세요.");
-  localStorage.setItem(key, result.device);
+export async function loginStudent(name, password) {
+  const result = await api("login", { name, password });
+  if (!result.device || !result.cls || result.name !== name)
+    throw Error("로그인 정보를 확인해 주세요.");
+  saveLoginSession(result.name, result.cls);
+  localStorage.setItem(deviceKey(), result.device);
 }
 async function createChallenge() {
   const bytes = crypto.getRandomValues(new Uint8Array(48));
@@ -145,8 +148,8 @@ export async function api(action, params = {}, role = "student", onEvent) {
   if (onEvent) headers.Accept = "application/x-ndjson";
   const key = deviceKey();
   const token = localStorage.getItem(key);
-  if (role === "student" && !["link", "cards"].includes(action)) {
-    if (!token) throw Error("개인 코드를 입력해 주세요.");
+  if (role === "student" && !["login", "cards"].includes(action)) {
+    if (!token) throw Error("다시 로그인해 주세요.");
     headers.Authorization = "Bearer device." + token;
   } else if (role === "teacher") {
     if (!s) throw Error("회화 계정으로 로그인해 주세요.");
@@ -163,7 +166,7 @@ export async function api(action, params = {}, role = "student", onEvent) {
     headers,
     body: JSON.stringify({
       action,
-      ...(role === "student" && action !== "cards"
+      ...(role === "student" && !["login", "cards"].includes(action)
         ? { name: name(), cls: studentClass() }
         : {}),
       ...params,
@@ -175,7 +178,9 @@ export async function api(action, params = {}, role = "student", onEvent) {
       : await r.json();
   if (result.relink) {
     if (localStorage.getItem(key) === token) localStorage.removeItem(key);
-    throw Error("연결이 해제됐어요. 새 개인 코드를 입력해 주세요.");
+    throw Error(
+      "다른 기기에서 로그인했거나 연결이 만료됐어요. 다시 로그인해 주세요.",
+    );
   }
   if (!r.ok) throw Error(result.error || "회화 서버 연결을 확인해 주세요.");
   return result;

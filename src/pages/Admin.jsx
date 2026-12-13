@@ -150,21 +150,6 @@ function Detail({ row, w, run, copy, cls }) {
           </div>
         </>
       )}
-      <details>
-        <summary>계정 연결 관리</summary>
-        <button
-          onClick={() => {
-            if (
-              window.confirm(
-                "기존 계정 연결을 해제하고 코드를 다시 발급할까요?",
-              )
-            )
-              run("invite", { id, name: row.name });
-          }}
-        >
-          연결 해제 후 재발급
-        </button>
-      </details>
     </section>
   );
 }
@@ -179,9 +164,7 @@ export default function Admin() {
     [query, search] = useState(""),
     [filter, limit] = useState(""),
     [fallback, manual] = useState(""),
-    [usage, meter] = useState(),
-    [matches, resolveNames] = useState(null),
-    [issued, issue] = useState(null);
+    [usage, meter] = useState();
   useEffect(() => {
     if (
       !/[?&](code|error)=/.test(window.location.search) &&
@@ -199,8 +182,6 @@ export default function Admin() {
     let active = true;
     set(null);
     pick("");
-    issue(null);
-    resolveNames(null);
     say("");
     manual("");
     request("admin", { cls, week: w })
@@ -224,42 +205,13 @@ export default function Admin() {
         meter(result);
         return;
       }
-      if (action === "invite") {
-        if (result.choices?.length) {
-          resolveNames({ ...result, names: more.names });
-          say(
-            "여러 반에 있는 아이디만 반을 선택해 주세요. 아직 발급 전이에요.",
-          );
-          window.scrollTo(0, 0);
-          return;
-        }
-        resolveNames(null);
-        issue((old) => ({
-          ...result,
-          issued: [
-            ...(old?.issued || []).filter(
-              (x) =>
-                !result.issued.some(
-                  (y) => y.name === x.name && y.cls === x.cls,
-                ),
-            ),
-            ...result.issued,
-          ],
-        }));
-        window.scrollTo(0, 0);
-      }
       set(await request("admin", args));
       say(
-        action === "invite"
-          ? result.issued.length +
-              "명 발급 · 기존 학생 " +
-              result.skipped.length +
-              "명 유지"
-          : action === "sync"
-            ? result.total + "문항 반영 · 버전 " + result.version
-            : action === "generate"
-              ? "초안을 준비했습니다."
-              : "저장했습니다.",
+        action === "sync"
+          ? result.total + "문항 반영 · 버전 " + result.version
+          : action === "generate"
+            ? "초안을 준비했습니다."
+            : "저장했습니다.",
       );
     } catch (e) {
       say(e.message);
@@ -312,7 +264,6 @@ export default function Admin() {
                 manual("");
                 say("");
                 meter(null);
-                issue(null);
               }}
             >
               로그아웃
@@ -337,103 +288,6 @@ export default function Admin() {
             <p role="status" className="notice">
               {busy ? "처리 중…" : msg}
             </p>
-            {matches && (
-              <form
-                className="paper lesson-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const selections = Object.fromEntries(
-                    new FormData(e.currentTarget),
-                  );
-                  run("invite", { names: matches.names, selections });
-                }}
-              >
-                <h2>중복 아이디의 반 선택</h2>
-                <p>
-                  아래 아이디만 반을 선택하세요. 나머지는 로그인 명단에서
-                  자동으로 찾습니다.
-                </p>
-                {matches.choices.map(({ name, index, classes }) => (
-                  <label key={index + ":" + name}>
-                    {index + 1}번째 · {name}
-                    <select
-                      required
-                      name={String(index)}
-                      defaultValue=""
-                      aria-label={name + " 반 선택 " + (index + 1)}
-                    >
-                      <option value="" disabled>
-                        반 선택
-                      </option>
-                      {classes.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-                {matches.missing.length > 0 && (
-                  <p>명단에 없어 제외할 아이디　{matches.missing.join(", ")}</p>
-                )}
-                <button className="primary" disabled={busy}>
-                  선택한 반으로 일괄 발급
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    resolveNames(null);
-                    say("");
-                  }}
-                >
-                  취소
-                </button>
-              </form>
-            )}
-            {issued && (
-              <section className="paper lesson-form">
-                <h2>학생별 개인 코드</h2>
-                {issued.issued.length > 0 && (
-                  <p>
-                    발급 후 24시간 동안 한 번만 쓸 수 있어요. 창을 닫으면 코드를
-                    다시 볼 수 없어요. 학생별로 복사해 전달해 주세요.
-                  </p>
-                )}
-                {issued.issued.map(({ name, code, cls }) => (
-                  <div key={JSON.stringify([cls, name])} className="tools">
-                    <strong>
-                      {name} · {cls}
-                    </strong>
-                    <code>{code}</code>
-                    <button
-                      onClick={() => copy(code)}
-                      aria-label={name + " " + cls + " 코드 복사"}
-                    >
-                      코드 복사
-                    </button>
-                  </div>
-                ))}
-                {issued.missing?.length > 0 && (
-                  <p>
-                    미발급 · 로그인 명단에서 찾을 수 없어요　
-                    {issued.missing.join(", ")}
-                  </p>
-                )}
-                {issued.skipped.length > 0 && (
-                  <p>기존 연결 유지　{issued.skipped.join(", ")}</p>
-                )}
-                <button
-                  onClick={() => {
-                    issue(null);
-                    manual("");
-                    say("");
-                  }}
-                >
-                  닫기
-                </button>
-              </section>
-            )}
             {fallback && (
               <textarea
                 readOnly
@@ -507,11 +361,7 @@ export default function Admin() {
                               {x.name}
                               <small>
                                 {x.id.slice(0, 6)} ·{" "}
-                                {x.connected
-                                  ? "연결됨"
-                                  : x.invited
-                                    ? "코드 발급됨"
-                                    : "미연결"}
+                                {x.connected ? "연결됨" : "미연결"}
                               </small>
                             </td>
                             <td>
@@ -570,38 +420,9 @@ export default function Admin() {
                 <details className="paper">
                   <summary>학생 등록과 무료 사용량</summary>
                   <p>
-                    반을 구분하지 않고 로그인 아이디만 입력하세요. 여러 반에
-                    있는 아이디만 반을 선택합니다. 이미 등록한 학생은 상세
-                    화면에서 코드를 재발급하세요.
+                    로그인 명단에 있는 학생은 처음 로그인할 때 해당 반에 자동
+                    등록됩니다.
                   </p>
-                  <form
-                    className="tools"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      run("invite", {
-                        names: new FormData(e.currentTarget)
-                          .get("name")
-                          .split(/[\n,\t]+/)
-                          .map((x) => x.trim())
-                          .filter(Boolean),
-                      });
-                    }}
-                  >
-                    <textarea
-                      name="name"
-                      required
-                      rows={5}
-                      aria-label="학생 아이디 목록"
-                      onChange={() => {
-                        if (matches) {
-                          resolveNames(null);
-                          say("");
-                        }
-                      }}
-                      placeholder="아이디를 한 줄에 한 명씩 붙여 넣으세요. 쉼표로 구분해도 됩니다."
-                    />
-                    <button disabled={!!matches}>신규 학생별 코드 발급</button>
-                  </form>
                   <button onClick={() => run("usage")}>사용량 확인</button>
                   {usage && (
                     <>

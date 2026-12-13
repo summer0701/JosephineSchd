@@ -3,11 +3,8 @@ import { AnswerScore, ScoreSummary } from "../components/AnswerScore";
 import { Link, useNavigate } from "react-router-dom";
 import {
   api,
-  configured,
   encodeRecording,
-  forget,
   logged,
-  linkDevice,
   studentClass,
   name,
   week,
@@ -42,45 +39,21 @@ export function Weeks({ value, change }) {
     </select>
   );
 }
-function Connect({ onLogin }) {
-  const [busy, wait] = useState(false),
-    [msg, say] = useState("");
-  async function submit(e) {
-    e.preventDefault();
-    const code = new FormData(e.currentTarget).get("code");
-    wait(true);
-    say("");
-    try {
-      await linkDevice(code);
-      onLogin();
-    } catch (e) {
-      say(e.message);
-    } finally {
-      wait(false);
-    }
-  }
+function Connect() {
+  const nav = useNavigate();
   return (
-    <form className="paper lesson-form" onSubmit={submit}>
-      <h2>{name()} 님, 처음 한 번만 연결해요</h2>
-      <p>
-        선생님이 보내 준 개인 코드를 입력하세요. 이 브라우저에서 다음부터 바로
-        시작할 수 있어요.
-      </p>
-      <input
-        required
-        name="code"
-        aria-label="개인 코드"
-        autoComplete="off"
-        autoCapitalize="characters"
-        spellCheck={false}
-        placeholder="XXXX-XXXX-XXXX"
-        maxLength={48}
-      />
-      <button className="primary" disabled={busy || !configured}>
-        {busy ? "확인 중…" : "내 숙제 연결하기"}
+    <section className="paper center">
+      <h2>기존 아이디와 비밀번호로 다시 로그인해 주세요.</h2>
+      <button
+        className="primary"
+        onClick={() => {
+          clearLoginSession();
+          nav("/", { replace: true });
+        }}
+      >
+        로그인하러 가기
       </button>
-      <p role="alert">{configured ? msg : "회화 서버를 준비 중이에요."}</p>
-    </form>
+    </section>
   );
 }
 function useSummary(w) {
@@ -455,13 +428,7 @@ export function Conversation() {
           )}
         </Header>
         {!auth ? (
-          <Connect
-            onLogin={() => {
-              say("");
-              setAuth(true);
-              open();
-            }}
-          />
+          <Connect />
         ) : !data ? (
           <section className="paper center">
             <Art />
@@ -678,30 +645,6 @@ export function Conversation() {
         <p ref={feedbackEnd} role="status">
           {live ? "" : busy || msg}
         </p>
-        {auth && !record && !busy && (
-          <button
-            onClick={() => {
-              if (
-                !window.confirm(
-                  "이 기기의 연결을 해제하면 선생님께 새 코드를 받아야 해요. 해제할까요?",
-                )
-              )
-                return;
-              run("연결 해제 중", async () => {
-                await api("unlink");
-                forget("student");
-                setAuth(false);
-                set(null);
-                end(false);
-                save("");
-                say("");
-                player.current?.pause();
-              });
-            }}
-          >
-            이 기기 연결 해제
-          </button>
-        )}
       </div>
     </main>
   );

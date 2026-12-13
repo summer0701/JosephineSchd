@@ -77,7 +77,7 @@ const getColumnIndex = (headers, candidates, fallbackIndex) => {
 };
 
 export const fetchStudentCoin = async (studentName, className) => {
-  const url = `https://docs.google.com/spreadsheets/d/${XP_SHEET_ID}/gviz/tq?tqx=out:csv`;
+  const url = `https://docs.google.com/spreadsheets/d/${XP_SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&tq=select%20A%2CB%2CD`;
   const response = await fetch(url);
 
   if (!response.ok) {
@@ -92,7 +92,7 @@ export const fetchStudentCoin = async (studentName, className) => {
   const headers = rows[0];
   const classIndex = getColumnIndex(headers, XP_COLUMNS.className, 0);
   const nameIndex = getColumnIndex(headers, XP_COLUMNS.studentName, 1);
-  const xpIndex = getColumnIndex(headers, XP_COLUMNS.xp, 3);
+  const xpIndex = getColumnIndex(headers, XP_COLUMNS.xp, 2);
   const matchedRow = rows.find(
     (row, index) =>
       index > 0 &&

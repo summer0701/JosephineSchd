@@ -70,7 +70,18 @@ Deno.test({
         tts = 0;
       globalThis.fetch = (url, options) => {
         if (url.includes("docs.google.com")) {
-          assert.equal(new URL(url).searchParams.get("tq"), "select A,B");
+          if (new URL(url).searchParams.get("tq") === "select A,B,C")
+            return new Response(
+              [
+                "클래스명,이름,비밀번호",
+                cls + ",Kim,test",
+                "other,Kim,second",
+                cls + ",New,0012",
+                cls + ",Dup,1",
+                cls + ",Dup,2",
+              ].join("\n"),
+              { headers: { "Content-Type": "text/csv" } },
+            );
           return new Response(
             [
               "클래스명,이름",
@@ -301,6 +312,24 @@ Deno.test({
       assert.equal(admin.parent.status, "stale");
       assert.equal(admin.summary.repeats, 1);
       assert.deepEqual(admin.summary.second, [1, 2]);
+      await assert.rejects(() => send("login", { password: "wrong" }));
+      await assert.rejects(() => send("login", { name: "Dup", password: "1" }));
+      const fresh = await send("login", {
+        name: "New",
+        password: "0012",
+        cls: "other",
+      });
+      assert.equal(fresh.cls, cls);
+      assert.equal((await send("login", { password: "second" })).cls, "other");
+      const existing = await send("login", { password: "test" });
+      assert.equal(existing.cls, cls);
+      assert.equal(
+        (await send("admin")).rows.filter(
+          (r) => r.name === "Kim" && r.id === admin.id,
+        ).length,
+        1,
+      );
+      device = existing.device;
       const next = (await send("invite", { id: admin.id })).issued[0].code;
       auth = student;
       assert.equal((await send("stats")).relink, true);

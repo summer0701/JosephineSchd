@@ -171,10 +171,50 @@ async function teacher(user, b, w) {
   return { classes, cls: c, rows };
 }
 
+async function login({ name, password }) {
+  const invalid = "아이디 또는 비밀번호가 올바르지 않습니다.";
+  ensure(
+    typeof name === "string" &&
+      name.trim() &&
+      typeof password === "string" &&
+      password.trim(),
+    invalid,
+  );
+  const roster = await loginRoster(true);
+  const matches = roster.filter(
+    (row) => row.cls && row.name === name && row.password === password,
+  );
+  ensure(matches.length, invalid);
+  const { cls } = matches[0];
+  ensure(
+    matches.length === 1 &&
+      roster.filter((row) => row.name === name && row.cls === cls).length === 1,
+    "로그인 명단에 중복된 아이디가 있어요. 선생님께 알려 주세요.",
+  );
+  const device = crypto.randomUUID() + crypto.randomUUID();
+  const digest = await hash(device);
+  await db.begin(async (sql) => {
+    await sql`select pg_advisory_xact_lock(hashtext(${"invite:" + cls}))`;
+    const rows =
+      await sql`select student_id, active from apps.student_memberships where class_id=${cls} and name=${name} for update`;
+    const active = rows.filter((row) => row.active);
+    ensure(
+      !rows.length || active.length === 1,
+      "학생 등록 상태를 선생님께 확인해 주세요.",
+    );
+    if (active.length)
+      await sql`update apps.student_memberships set device_hash=${digest}, invite_hash=null, expires_at=null where student_id=${active[0].student_id}`;
+    else
+      await sql`insert into apps.student_memberships(class_id,name,device_hash) values(${cls},${name},${digest})`;
+  });
+  return { name, cls, device };
+}
+
 export async function dispatch(req, emit) {
   const raw = await req.text();
   ensure(raw.length < 1400000);
   const b = JSON.parse(raw);
+  if (b.action === "login") return login(b);
   if (b.action === "cards") return { csv: cards(await sheet()) };
   if (b.action === "link") {
     ensure(typeof b.code === "string");

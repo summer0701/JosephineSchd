@@ -3,7 +3,11 @@ export const LOGIN_CLASS_KEY = "josephineLoginClass";
 export const LOGIN_EXPIRES_AT_KEY = "josephineLoginExpiresAt";
 export const LOGIN_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
+export const deviceKey = () =>
+  "lesson.device." + JSON.stringify([localStorage.getItem(LOGIN_CLASS_KEY), localStorage.getItem(LOGIN_USER_KEY)]);
+
 export const clearLoginSession = () => {
+  localStorage.removeItem(deviceKey());
   sessionStorage.removeItem("lesson.student");
   sessionStorage.removeItem("lesson.teacher");
   localStorage.removeItem(LOGIN_USER_KEY);
