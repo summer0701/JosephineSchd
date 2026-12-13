@@ -1,5 +1,14 @@
 import { streamResponse } from "./stream.js";
-import { db, env, ensure, hash, sheet, quota, Notice } from "./services.js";
+import {
+  db,
+  env,
+  ensure,
+  hash,
+  sheet,
+  loginRoster,
+  quota,
+  Notice,
+} from "./services.js";
 import { monday, cards, summarize, report } from "./rules.js";
 import { latest, sync, load, student } from "./state.js";
 
@@ -46,15 +55,44 @@ async function teacher(user, b, w) {
       "학생 이름을 1~100개 입력해 주세요.",
     );
     const names = rawNames.map((n) => n.trim());
-    ensure(
-      new Set(names).size === names.length,
-      "이름이 중복돼요. 같은 반에서는 서로 다른 로그인 이름을 사용해 주세요.",
-    );
+    const entries = [],
+      missing = [],
+      choices = [];
+    if (b.id) entries.push({ name: names[0], cls: c });
+    else {
+      const roster = await loginRoster();
+      for (const [index, name] of names.entries()) {
+        const matches = classes.filter((cls) =>
+          roster.some((row) => row.name === name && row.cls === cls),
+        );
+        if (!matches.length) {
+          missing.push(name);
+          continue;
+        }
+        const selected = b.selections?.[index];
+        if (selected)
+          ensure(
+            matches.includes(selected),
+            "명단이 변경됐어요. 아이디를 다시 확인해 주세요.",
+          );
+        if (matches.length > 1 && !selected) {
+          choices.push({ name, index, classes: matches });
+          continue;
+        }
+        entries.push({ name, cls: selected || matches[0] });
+      }
+      if (choices.length) return { choices, missing, issued: [], skipped: [] };
+      ensure(
+        new Set(entries.map((x) => JSON.stringify(x))).size === entries.length,
+        "같은 반의 아이디를 중복 입력했어요. 한 번만 입력해 주세요.",
+      );
+    }
     return db.begin(async (sql) => {
-      await sql`select pg_advisory_xact_lock(hashtext(${"invite:" + c}))`;
+      for (const cls of [...new Set(entries.map((x) => x.cls))].sort())
+        await sql`select pg_advisory_xact_lock(hashtext(${"invite:" + cls}))`;
       const issued = [],
         skipped = [];
-      for (const name of names) {
+      for (const { name, cls: target } of entries) {
         const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         const code = Array.from(
           crypto.getRandomValues(new Uint8Array(12)),
@@ -67,15 +105,15 @@ async function teacher(user, b, w) {
           ensure(rows.length);
         } else {
           const rows =
-            await sql`insert into apps.student_memberships(class_id,name,invite_hash,expires_at) select ${c},${name},${key},now()+interval '24 hours' where not exists(select 1 from apps.student_memberships where class_id=${c} and name=${name} and active) returning name`;
+            await sql`insert into apps.student_memberships(class_id,name,invite_hash,expires_at) select ${target},${name},${key},now()+interval '24 hours' where not exists(select 1 from apps.student_memberships where class_id=${target} and name=${name} and active) returning name`;
           if (!rows.length) {
-            skipped.push(name);
+            skipped.push(name + " (" + target + ")");
             continue;
           }
         }
-        issued.push({ name, code: code.match(/.{4}/g).join("-") });
+        issued.push({ name, cls: target, code: code.match(/.{4}/g).join("-") });
       }
-      return { issued, skipped };
+      return { issued, skipped, missing };
     });
   }
   const a = await latest(db, c, w);

@@ -180,6 +180,7 @@ export default function Admin() {
     [filter, limit] = useState(""),
     [fallback, manual] = useState(""),
     [usage, meter] = useState(),
+    [matches, resolveNames] = useState(null),
     [issued, issue] = useState(null);
   useEffect(() => {
     if (
@@ -199,6 +200,7 @@ export default function Admin() {
     set(null);
     pick("");
     issue(null);
+    resolveNames(null);
     say("");
     manual("");
     request("admin", { cls, week: w })
@@ -223,11 +225,23 @@ export default function Admin() {
         return;
       }
       if (action === "invite") {
+        if (result.choices?.length) {
+          resolveNames({ ...result, names: more.names });
+          say(
+            "여러 반에 있는 아이디만 반을 선택해 주세요. 아직 발급 전이에요.",
+          );
+          window.scrollTo(0, 0);
+          return;
+        }
+        resolveNames(null);
         issue((old) => ({
           ...result,
           issued: [
             ...(old?.issued || []).filter(
-              (x) => !result.issued.some((y) => y.name === x.name),
+              (x) =>
+                !result.issued.some(
+                  (y) => y.name === x.name && y.cls === x.cls,
+                ),
             ),
             ...result.issued,
           ],
@@ -323,27 +337,89 @@ export default function Admin() {
             <p role="status" className="notice">
               {busy ? "처리 중…" : msg}
             </p>
+            {matches && (
+              <form
+                className="paper lesson-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const selections = Object.fromEntries(
+                    new FormData(e.currentTarget),
+                  );
+                  run("invite", { names: matches.names, selections });
+                }}
+              >
+                <h2>중복 아이디의 반 선택</h2>
+                <p>
+                  아래 아이디만 반을 선택하세요. 나머지는 로그인 명단에서
+                  자동으로 찾습니다.
+                </p>
+                {matches.choices.map(({ name, index, classes }) => (
+                  <label key={index + ":" + name}>
+                    {index + 1}번째 · {name}
+                    <select
+                      required
+                      name={String(index)}
+                      defaultValue=""
+                      aria-label={name + " 반 선택 " + (index + 1)}
+                    >
+                      <option value="" disabled>
+                        반 선택
+                      </option>
+                      {classes.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                {matches.missing.length > 0 && (
+                  <p>명단에 없어 제외할 아이디　{matches.missing.join(", ")}</p>
+                )}
+                <button className="primary" disabled={busy}>
+                  선택한 반으로 일괄 발급
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    resolveNames(null);
+                    say("");
+                  }}
+                >
+                  취소
+                </button>
+              </form>
+            )}
             {issued && (
               <section className="paper lesson-form">
-                <h2>{group} · 학생별 개인 코드</h2>
+                <h2>학생별 개인 코드</h2>
                 {issued.issued.length > 0 && (
                   <p>
                     발급 후 24시간 동안 한 번만 쓸 수 있어요. 창을 닫으면 코드를
                     다시 볼 수 없어요. 학생별로 복사해 전달해 주세요.
                   </p>
                 )}
-                {issued.issued.map(({ name, code }) => (
-                  <div key={name} className="tools">
-                    <strong>{name}</strong>
+                {issued.issued.map(({ name, code, cls }) => (
+                  <div key={JSON.stringify([cls, name])} className="tools">
+                    <strong>
+                      {name} · {cls}
+                    </strong>
                     <code>{code}</code>
                     <button
                       onClick={() => copy(code)}
-                      aria-label={name + " 코드 복사"}
+                      aria-label={name + " " + cls + " 코드 복사"}
                     >
                       코드 복사
                     </button>
                   </div>
                 ))}
+                {issued.missing?.length > 0 && (
+                  <p>
+                    미발급 · 로그인 명단에서 찾을 수 없어요　
+                    {issued.missing.join(", ")}
+                  </p>
+                )}
                 {issued.skipped.length > 0 && (
                   <p>기존 연결 유지　{issued.skipped.join(", ")}</p>
                 )}
@@ -494,8 +570,9 @@ export default function Admin() {
                 <details className="paper">
                   <summary>학생 등록과 무료 사용량</summary>
                   <p>
-                    현재 반의 학생 이름을 기존 로그인과 똑같이 입력하세요. 이미
-                    등록한 학생은 상세 화면에서 코드를 재발급하세요.
+                    반을 구분하지 않고 로그인 아이디만 입력하세요. 여러 반에
+                    있는 아이디만 반을 선택합니다. 이미 등록한 학생은 상세
+                    화면에서 코드를 재발급하세요.
                   </p>
                   <form
                     className="tools"
@@ -514,10 +591,16 @@ export default function Admin() {
                       name="name"
                       required
                       rows={5}
-                      aria-label="학생 이름 목록"
-                      placeholder="학생 이름을 한 줄에 한 명씩 붙여 넣으세요. 쉼표로 구분해도 됩니다."
+                      aria-label="학생 아이디 목록"
+                      onChange={() => {
+                        if (matches) {
+                          resolveNames(null);
+                          say("");
+                        }
+                      }}
+                      placeholder="아이디를 한 줄에 한 명씩 붙여 넣으세요. 쉼표로 구분해도 됩니다."
                     />
-                    <button>신규 학생별 코드 발급</button>
+                    <button disabled={!!matches}>신규 학생별 코드 발급</button>
                   </form>
                   <button onClick={() => run("usage")}>사용량 확인</button>
                   {usage && (

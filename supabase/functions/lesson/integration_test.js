@@ -69,6 +69,20 @@ Deno.test({
         stt = 0,
         tts = 0;
       globalThis.fetch = (url, options) => {
+        if (url.includes("docs.google.com")) {
+          assert.equal(new URL(url).searchParams.get("tq"), "select A,B");
+          return new Response(
+            [
+              "클래스명,이름",
+              ...names.map((n) => cls + "," + n),
+              cls + ",suho",
+              "other,suho",
+              "other,min",
+              "outside,Kim",
+            ].join("\n"),
+            { headers: { "Content-Type": "text/csv" } },
+          );
+        }
         if (url.includes("deepseek")) {
           assert.equal(options.headers.Authorization, "Bearer mock-apps");
           const payload = JSON.parse(
@@ -157,7 +171,7 @@ Deno.test({
       const { issued } = await send("invite", { names });
       assert.equal(new Set(issued.map((x) => x.code)).size, 8);
       assert.equal((await send("invite", { names })).skipped.length, 8);
-      await assert.rejects(() => send("invite", { names: ["A", "A"] }));
+      await assert.rejects(() => send("invite", { names: ["Kim", "Kim"] }));
       const code = issued[0].code;
       assert.equal((await send("sync")).total, 2);
       auth = student;
@@ -168,6 +182,36 @@ Deno.test({
       await assert.rejects(() => send("admin"));
       auth.email_confirmed_at = new Date().toISOString();
       assert.equal((await send("admin")).classes.length, 2);
+      const batch = { names: ["min", "suho", "absent"] };
+      const prompt = await send("invite", batch);
+      assert.equal(prompt.issued.length, 0);
+      assert.deepEqual(prompt.missing, ["absent"]);
+      assert.deepEqual(prompt.choices, [
+        { name: "suho", index: 1, classes: [cls, "other"].sort() },
+      ]);
+      await assert.rejects(() =>
+        send("invite", { ...batch, selections: { 1: "outside" } }),
+      );
+      await assert.rejects(() =>
+        send("invite", { ...batch, selections: { 0: cls, 1: "other" } }),
+      );
+      const resolved = await send("invite", {
+        ...batch,
+        selections: { 1: cls },
+      });
+      assert.deepEqual(
+        resolved.issued.map((x) => [x.name, x.cls]),
+        [
+          ["min", "other"],
+          ["suho", cls],
+        ],
+      );
+      assert.equal(
+        (await send("invite", { names: ["suho"], selections: { 0: "other" } }))
+          .issued.length,
+        1,
+      );
+      assert.equal((await send("admin", { cls: "other" })).rows.length, 2);
       await assert.rejects(() => send("admin", { cls: "unknown" }));
       auth = teacher;
       await assert.rejects(() => send("admin"));

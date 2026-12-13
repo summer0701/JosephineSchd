@@ -29,6 +29,34 @@ export const hash = async (x) =>
     ),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
+// Same login roster as Login.jsx. Query only class and login ID.
+export async function loginRoster() {
+  try {
+    const r = await fetch(
+      "https://docs.google.com/spreadsheets/d/1B3EHtBTg-uyolVGvJz0y5sP2Jj2NjGzR0nj17vLRsfY/gviz/tq?tqx=out:csv&headers=1&tq=select%20A%2CB",
+      { signal: AbortSignal.timeout(12000) },
+    );
+    if (!r.ok || !r.headers.get("content-type")?.includes("text/csv"))
+      throw Error();
+    const { data, errors } = Papa.parse(await r.text(), {
+      delimiter: ",",
+      skipEmptyLines: true,
+    });
+    if (
+      errors.length ||
+      data[0]?.[0]?.trim() !== "클래스명" ||
+      data[0]?.[1]?.trim() !== "이름"
+    )
+      throw Error();
+    return data
+      .slice(1)
+      .map(([cls, name]) => ({ cls: cls?.trim(), name: name?.trim() }));
+  } catch {
+    throw new Notice(
+      "로그인 명단을 읽을 수 없어요. 잠시 후 다시 시도해 주세요.",
+    );
+  }
+}
 export async function sheet() {
   if (!env("GOOGLE_SERVICE_ACCOUNT_JSON")) {
     const id = env("FLASHCARD_SHEET_ID");
