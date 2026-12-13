@@ -223,6 +223,60 @@ export async function transcribe(encoded, emit) {
   ensure(text && /[a-z]/i.test(text), "다시 영어로 말해 주세요.");
   return { text: text.slice(0, 700), ms };
 }
+const feedbackToolName = "return_lesson_feedback";
+const feedbackFormatMessage =
+  "피드백을 확인하는 중이에요. 저장한 답변으로 다시 받아 주세요.";
+
+class FeedbackFormatError extends Notice {}
+
+function feedbackTool(second) {
+  const korean = { type: "string", pattern: "^[^A-Za-z]*[가-힣][^A-Za-z]*[가-힣][^A-Za-z]*$" };
+  const english = { type: "string", pattern: "[A-Za-z]" };
+  const level = { type: "integer", minimum: 0, maximum: 4 };
+  const weaknesses = {
+    type: "array",
+    items: { type: "string", enum: Object.keys(tags) },
+  };
+  const object = (properties) => ({
+    type: "object",
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  });
+  const upgrade = { upgrade_en: english, upgrade_ko: korean };
+  return {
+    type: "function",
+    function: {
+      name: feedbackToolName,
+      description: "Return the completed lesson assessment.",
+      strict: true,
+      parameters: object({
+        strength_ko: korean,
+        feedback_ko: korean,
+        next_goal_ko: korean,
+        grammar_level: level,
+        relevance_level: level,
+        detail_level: level,
+        answer_review: {
+          anyOf: [
+            object({ outcome: { type: "string", enum: ["accepted"] }, ...upgrade }),
+            object({
+              outcome: { type: "string", enum: ["off_topic"] },
+              weakness_tags: weaknesses,
+              ...upgrade,
+            }),
+            object({
+              outcome: { type: "string", enum: ["grammar_error"] },
+              weakness_tags: weaknesses,
+            }),
+          ],
+        },
+        ...(second ? { example_en: english, example_ko: korean } : {}),
+      }),
+    },
+  };
+}
+
 export async function evaluate(question, student, first, answer, emit) {
   const apiKey = env("DEEPSEEK_API_KEY") || env("DEEP_SEEK_API_KEY");
   ensure(apiKey, "영어 피드백 서버 설정을 확인해 주세요.");
@@ -271,7 +325,7 @@ export async function evaluate(question, student, first, answer, emit) {
     "개선 문장은 학생의 원래 뜻을 유지한다. 두 번째 답변의 example_en과 example_ko는 개선 문장과 별개로 항상 채운다. " +
     "모든 _ko 필드는 영어 원문을 인용하지 말고 한글로 설명하거나 번역한다.";
   const signal = AbortSignal.timeout(24000);
-  const getFeedback = (instruction, onPreview) =>
+  const getFeedback = (instruction, onPreview, tool) =>
     feedbackResponse(
       apiKey,
       [
@@ -280,26 +334,47 @@ export async function evaluate(question, student, first, answer, emit) {
       ],
       onPreview,
       signal,
+      tool,
     );
-  let response = await getFeedback("", emit);
-  for (const retry of [false, true]) {
-    try {
-      return validate(JSON.parse(response), Boolean(first));
-    } catch {
-      if (retry || signal.aborted) {
-        throw new Notice(
-          "피드백 서비스가 채점에 필요한 항목을 올바른 형식으로 보내지 않았어요.",
-        );
-      }
-      response = await getFeedback(
-        " JSON을 반환하기 전에 불리언과 0~4 정수의 자료형, 빠진 필드, 비어 있는 필수 예문과 번역이 없는지 확인한다. " +
-          "특히 feedback_ko와 next_goal_ko에는 영어 단어나 영어 문장을 넣지 않고 한국어로 풀어 쓴다.",
-      );
+  try {
+    const response = await getFeedback(
+      " 응답은 지정된 도구에만 담는다. grammar_ok와 accepted 대신 answer_review.outcome을 사용한다. 문법과 내용이 모두 적절하면 accepted, 문법은 맞지만 내용이 부적절하면 off_topic, 문법을 고쳐야 하면 grammar_error를 선택한다. 개선 문장과 진단 태그는 도구 스키마에 따라 answer_review 안에 작성한다.",
+      emit,
+      feedbackTool(Boolean(first)),
+    );
+    const { answer_review, ...feedback } = JSON.parse(response);
+    const { outcome, weakness_tags = [], upgrade_en, upgrade_ko } = answer_review;
+    if (!["accepted", "off_topic", "grammar_error"].includes(outcome)) {
+      throw new FeedbackFormatError(feedbackFormatMessage);
     }
+    return validate({
+      ...feedback,
+      weakness_tags,
+      upgrade_en,
+      upgrade_ko,
+      accepted: outcome === "accepted",
+      grammar_ok: outcome !== "grammar_error",
+    }, Boolean(first));
+  } catch (error) {
+    if (error instanceof Notice && !(error instanceof FeedbackFormatError)) throw error;
+    if (signal.aborted) throw new Notice(feedbackFormatMessage);
+  }
+  try {
+    const fallback = await getFeedback(
+      " JSON을 반환하기 전에 불리언과 0~4 정수의 자료형, 빠진 필드, 비어 있는 필수 예문과 번역이 없는지 확인한다. " +
+        "특히 feedback_ko와 next_goal_ko에는 영어 단어나 영어 문장을 넣지 않고 한국어로 풀어 쓴다.",
+    );
+    return validate(JSON.parse(fallback), Boolean(first));
+  } catch (error) {
+    if (error instanceof Notice && !(error instanceof FeedbackFormatError)) throw error;
+    throw new Notice(feedbackFormatMessage);
   }
 }
-async function feedbackResponse(apiKey, messages, emit, signal) {
-  const r = await fetch("https://api.deepseek.com/chat/completions", {
+async function feedbackResponse(apiKey, messages, emit, signal, tool) {
+  const endpoint = tool
+    ? "https://api.deepseek.com/beta/chat/completions"
+    : "https://api.deepseek.com/chat/completions";
+  const r = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -313,7 +388,12 @@ async function feedbackResponse(apiKey, messages, emit, signal) {
       thinking: { type: "disabled" },
       max_tokens: 512,
       temperature: 0.1,
-      response_format: { type: "json_object" },
+      ...(tool
+        ? {
+          tools: [tool],
+          tool_choice: { type: "function", function: { name: feedbackToolName } },
+        }
+        : { response_format: { type: "json_object" } }),
       messages,
     }),
     signal,
@@ -324,6 +404,9 @@ async function feedbackResponse(apiKey, messages, emit, signal) {
     throw new Notice("앱 서버가 피드백 서비스에 연결하지 못했어요.");
   });
   if (!r.ok) {
+    if (tool && [400, 404, 422].includes(r.status)) {
+      throw new FeedbackFormatError(feedbackFormatMessage);
+    }
     const reason = {
       401: "피드백 서비스 인증에 문제가 있어요.",
       402: "피드백 서비스 잔액이 부족해요.",
@@ -332,21 +415,23 @@ async function feedbackResponse(apiKey, messages, emit, signal) {
     }[r.status] || "피드백 서비스가 요청을 처리하지 못했어요.";
     throw new Notice(`${reason} (HTTP ${r.status})`);
   }
+  const streamed = emit && r.headers.get("content-type")?.includes("event-stream");
   let response;
   try {
-    response = emit && r.headers.get("content-type")?.includes("event-stream")
-      ? await completion(r, emit)
+    response = streamed
+      ? await completion(r, emit, tool ? (delta) => delta?.tool_calls?.[0]?.function?.arguments : undefined)
       : await r.json();
   } catch (error) {
     if (error.name === "TimeoutError" || error.name === "AbortError") {
       throw new Notice("피드백을 받는 도중 응답 시간이 24초를 넘었어요.");
     }
-    throw new Notice(
+    throw new FeedbackFormatError(
       "피드백을 끝까지 받지 못했거나 응답 형식이 올바르지 않아요.",
     );
   }
   await db`insert into apps.provider_usage(provider,units) values('deepseek',${response.usage.total_tokens})`;
-  return response.choices?.[0]?.message?.content;
+  const message = response.choices?.[0]?.message;
+  return tool && !streamed ? message?.tool_calls?.[0]?.function?.arguments : message?.content;
 }
 export async function audio(text) {
   const voice = "en-US-GuyNeural",

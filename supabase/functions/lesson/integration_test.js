@@ -142,30 +142,47 @@ Deno.test({
         }
         if (url.includes("deepseek")) {
           feedbackRequests++;
-          const stream = JSON.parse(options.body).stream;
+          const request = JSON.parse(options.body);
+          const feedback = {
+            accepted: correct,
+            grammar_level: correct ? 4 : 2,
+            relevance_level: 4,
+            detail_level: correct ? 2 : 3,
+            grammar_ok: correct,
+            weakness_tags: correct ? [] : ["past_tense"],
+            strength_ko: "좋아요",
+            feedback_ko: "과거형 가이드",
+            next_goal_ko: "다음 목표",
+            upgrade_ko: "점심에 밥을 먹었어요.",
+            example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
+            upgrade_en: "I ate rice for lunch.",
+            example_en: correct ? "I ate rice." : "I went to the park.",
+          };
+          if (url.includes("/beta/")) {
+            const tool = request.tools[0].function;
+            assert.equal(tool.strict, true);
+            assert.equal(request.tool_choice.function.name, tool.name);
+            if (correct && request.stream) {
+              return Response.json({ error: "unsupported schema" }, { status: 400 });
+            }
+            const { accepted, grammar_ok, weakness_tags, upgrade_ko, upgrade_en, ...fields } =
+              feedback;
+            const answer_review = { outcome: accepted ? "accepted" : "grammar_error" };
+            if (grammar_ok) Object.assign(answer_review, { upgrade_en, upgrade_ko });
+            if (!accepted) Object.assign(answer_review, { weakness_tags });
+            return Response.json({
+              usage: { total_tokens: 42 },
+              choices: [{
+                message: { tool_calls: [{
+                  function: { name: tool.name, arguments: JSON.stringify({ ...fields, answer_review }) },
+                }] },
+              }],
+            });
+          }
+          assert.equal(request.response_format.type, "json_object");
           return Response.json({
             usage: { total_tokens: 42 },
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    accepted: correct,
-                    grammar_level: correct ? 4 : 2,
-                    relevance_level: 4,
-                    detail_level: correct ? 2 : 3,
-                    grammar_ok: correct,
-                    weakness_tags: correct ? [] : ["past_tense"],
-                    strength_ko: "좋아요",
-                    feedback_ko: "과거형 가이드",
-                    next_goal_ko: "다음 목표",
-                    upgrade_ko: "점심에 밥을 먹었어요.",
-                    example_ko: correct ? "밥을 먹었어요." : "공원에 갔어요.",
-                    upgrade_en: correct && stream ? "" : "I ate rice for lunch.",
-                    example_en: correct ? "I ate rice." : "I went to the park.",
-                  }),
-                },
-              },
-            ],
+            choices: [{ message: { content: JSON.stringify(feedback) } }],
           });
         }
         throw Error("unexpected request");

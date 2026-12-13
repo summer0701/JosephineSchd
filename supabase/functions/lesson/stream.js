@@ -1,5 +1,5 @@
 // Only show the two Korean fields while the JSON object is incomplete.
-export async function completion(response, emit) {
+export async function completion(response, emit, readDelta = (delta) => delta?.content) {
   let buffer = "",
     content = "",
     usage,
@@ -23,7 +23,7 @@ export async function completion(response, emit) {
       const frame = JSON.parse(data);
       if (frame.error) throw Error();
       if (frame.usage) usage = frame.usage;
-      const part = frame.choices?.[0]?.delta?.content;
+      const part = readDelta(frame.choices?.[0]?.delta);
       if (!part) continue;
       content += part;
       for (const m of content.matchAll(
