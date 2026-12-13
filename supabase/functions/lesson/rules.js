@@ -75,6 +75,7 @@ export function validate(r, second) {
   if (typeof r.grammar_ok !== "boolean" || (r.accepted && !r.grammar_ok))
     throw Error();
   const out = {
+    score: scoreAnswer(r),
     accepted: r.accepted,
     grammar_ok: r.grammar_ok,
     weakness_tags: [...new Set(r.weakness_tags)],
@@ -105,6 +106,39 @@ export function validate(r, second) {
     out[k] = v;
   }
   return out;
+}
+export function scoreAnswer(r) {
+  const levels = [r.grammar_level, r.relevance_level, r.detail_level];
+  if (!levels.every((n) => Number.isInteger(n) && n >= 0 && n <= 4))
+    throw Error("Invalid rubric");
+  const grammar = r.grammar_ok ? 40 : Math.min(r.grammar_level, 3) * 10;
+  const relevance = r.relevance_level * 10;
+  const detail = r.detail_level * 5;
+  return { grammar, relevance, detail, total: grammar + relevance + detail };
+}
+export function scoreChange(attempts) {
+  const byQuestion = new Map();
+  for (const a of attempts) {
+    if (
+      ![1, 2].includes(a.attempt_no) ||
+      !Number.isFinite(a.result?.score?.total)
+    )
+      continue;
+    const pair = byQuestion.get(a.question_id) ?? {};
+    pair[a.attempt_no] = a.result.score;
+    byQuestion.set(a.question_id, pair);
+  }
+  const pairs = [...byQuestion.values()].filter((p) => p[1] && p[2]);
+  if (!pairs.length) return null;
+  const avg = (i, k) =>
+    Math.round(pairs.reduce((s, p) => s + p[i][k], 0) / pairs.length);
+  const metrics = {};
+  for (const k of ["total", "grammar", "relevance", "detail"]) {
+    const first = avg(1, k),
+      second = avg(2, k);
+    metrics[k] = { first, second, delta: second - first };
+  }
+  return { count: pairs.length, ...metrics };
 }
 export function summarize(questions, attempts, done) {
   const first = attempts.filter((x) => x.attempt_no === 1),
@@ -147,7 +181,24 @@ export function summarize(questions, attempts, done) {
     ? tags[focus] + " 표현을 한 번 더 연습해 봐요."
     : attempts.filter((x) => x.attempt_no !== 3).at(-1)?.result.next_goal_ko ||
       "";
+  const scores = scoreChange(attempts);
+  const change = scores?.total;
+  const comparison = change
+    ? "같은 " +
+      scores.count +
+      "문제의 평균 점수가 " +
+      change.first +
+      "점에서 " +
+      change.second +
+      "점으로 " +
+      (change.delta > 0
+        ? change.delta + "점 올랐어요."
+        : change.delta < 0
+          ? -change.delta + "점 낮아졌어요."
+          : "유지됐어요.")
+    : "";
   return {
+    scores,
     total: questions.length,
     done,
     first: stats(first),
@@ -158,7 +209,7 @@ export function summarize(questions, attempts, done) {
     weak,
     strength,
     goal,
-    feedback: [strength, goal].filter(Boolean).join(" "),
+    feedback: [comparison, strength, goal].filter(Boolean).join(" "),
     repeats: attempts.filter((x) => x.attempt_no === 3).length,
     example: example
       ? [

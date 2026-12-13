@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import "../styles/Navigation.css";
 import { clearLoginSession } from "../utils/loginSession";
+import { conversationBalance } from "../utils/lesson";
 
 const XP_SHEET_ID = "1B3EHtBTg-uyolVGvJz0y5sP2Jj2NjGzR0nj17vLRsfY";
 const LOGIN_USER_KEY = "josephineLoginUser";
@@ -75,7 +76,7 @@ const getColumnIndex = (headers, candidates, fallbackIndex) => {
   return foundIndex >= 0 ? foundIndex : fallbackIndex;
 };
 
-const fetchStudentCoin = async (studentName, className) => {
+export const fetchStudentCoin = async (studentName, className) => {
   const url = `https://docs.google.com/spreadsheets/d/${XP_SHEET_ID}/gviz/tq?tqx=out:csv`;
   const response = await fetch(url);
 
@@ -127,8 +128,9 @@ function Navigation() {
 
     let isMounted = true;
 
-    fetchStudentCoin(studentName, className)
-      .then((nextCoin) => {
+    Promise.all([fetchStudentCoin(studentName, className), conversationBalance()])
+      .then(([flash, talk]) => {
+        const nextCoin = flash + talk;
         if (isMounted) {
           setCoin(nextCoin);
         }

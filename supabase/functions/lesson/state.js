@@ -8,7 +8,7 @@ import {
   audio,
   Notice,
 } from "./services.js";
-import { parseWeek, summarize } from "./rules.js";
+import { parseWeek, summarize, scoreChange } from "./rules.js";
 
 export async function latest(sql, c, w) {
   const [row] =
@@ -77,8 +77,13 @@ export async function load(sql, id, a) {
   const attempts =
     await sql`select question_id,attempt_no,transcript,duration_ms,result from apps.conversation_attempts where student_id=${id} and assignment_id=${a} and status='done' order by updated_at,attempt_no`;
   const done =
-    await sql`select question_id from apps.conversation_progress where student_id=${id} and assignment_id=${a}`;
-  return { questions, attempts, done: done.map((x) => x.question_id) };
+    await sql`select question_id, coins from apps.conversation_progress where student_id=${id} and assignment_id=${a}`;
+  return {
+    questions,
+    attempts,
+    rewards: Object.fromEntries(done.map((x) => [x.question_id, x.coins])),
+    done: done.map((x) => x.question_id),
+  };
 }
 async function update(sql, id, a, w) {
   const { questions, attempts, done } = await load(sql, id, a);
@@ -92,7 +97,16 @@ function needsRepeat(prior) {
 function example(prior) {
   return prior.find((x) => x.attempt_no === 2)?.result.example_en;
 }
-async function attempt(s, a, w, q, prior, b) {
+export function reward(prior, repeat) {
+  const best = Math.max(
+    ...prior.slice(0, 2).map((a) => a.result.score?.total ?? 0),
+  );
+  return 2 + (best >= 90 ? 2 : best >= 80 ? 1 : 0) + Number(repeat);
+}
+async function complete(sql, id, a, k, prior, repeat) {
+  await sql`insert into apps.conversation_progress(student_id,assignment_id,question_id,coins) values(${id},${a},${k},${reward(prior, repeat)}) on conflict do nothing`;
+}
+async function attempt(s, a, w, q, prior, b, emit) {
   const id = s.student_id,
     k = q.question_id,
     n = prior.length + 1;
@@ -111,6 +125,7 @@ async function attempt(s, a, w, q, prior, b) {
       transcript = text;
       await db`update apps.conversation_attempts set transcript=${text},duration_ms=${ms} where request_id=${b.request}`;
     }
+    emit?.({ type: "transcript", text: transcript });
     const result =
       n === 3
         ? {
@@ -119,13 +134,23 @@ async function attempt(s, a, w, q, prior, b) {
             weakness_tags: [],
             next_goal_ko: prior[1].result.next_goal_ko,
           }
-        : await evaluate(q, s, prior[0]?.transcript, transcript);
+        : await evaluate(q, s, prior[0]?.transcript, transcript, emit);
+    if (
+      n === 2 &&
+      prior[0].result.score &&
+      prior[0].transcript === transcript
+    ) {
+      result.score = prior[0].result.score;
+    }
+    if (n === 2 && !prior[0].result.grammar_ok && result.grammar_ok) {
+      result.strength_ko =
+        "두 번째에는 문법을 바르게 고쳤어요! " + result.strength_ko;
+    }
     await db.begin(async (sql) => {
       const rows =
         await sql`update apps.conversation_attempts set result=${sql.json(result)},status='done',updated_at=now() where request_id=${b.request} returning request_id`;
       ensure(rows.length);
-      if (n === 3)
-        await sql`insert into apps.conversation_progress(student_id,assignment_id,question_id) values(${id},${a},${k}) on conflict do nothing`;
+      if (n === 3) await complete(sql, id, a, k, prior, true);
       await update(sql, id, a, w);
     });
   } catch (e) {
@@ -138,14 +163,19 @@ async function attempt(s, a, w, q, prior, b) {
     );
   }
 }
-export async function student(s, w, b) {
+export async function student(s, w, b, emit) {
   const id = s.student_id;
   let a = await enrollment(s, w, b.action === "start");
   if (!a && b.action === "stats") a = (await latest(db, s.class_id, w))?.id;
-  const { questions, attempts, done } = await load(db, id, a);
+  const { questions, attempts, done, rewards = {} } = await load(db, id, a);
+  const coins = Object.values(rewards).reduce((a, b) => a + b, 0);
   if (b.action === "stats") {
     const summary = summarize(questions, attempts, done.length);
     delete summary.example;
+    const [wallet] =
+      await db`select coalesce(sum(coins),0)::int balance from apps.conversation_progress where student_id=${id}`;
+    summary.balance = wallet.balance;
+    summary.coins = coins;
     return { summary, name: s.name };
   }
   if (!a && b.action === "start")
@@ -162,12 +192,12 @@ export async function student(s, w, b) {
     ensure(q.sort_order <= done.length);
     if (b.action === "attempt") {
       if (!prior.some((x) => x.attempt_no === b.number))
-        await attempt(s, a, w, q, prior, b);
+        await attempt(s, a, w, q, prior, b, emit);
     } else if (b.action === "reveal") {
       ensure(prior.length === 2);
       if (!needsRepeat(prior) && !done.includes(b.key))
         await db.begin(async (sql) => {
-          await sql`insert into apps.conversation_progress(student_id,assignment_id,question_id) values(${id},${a},${b.key}) on conflict do nothing`;
+          await complete(sql, id, a, b.key, prior, false);
           await update(sql, id, a, w);
         });
     } else throw new Notice("잘못된 요청입니다.");
@@ -177,6 +207,9 @@ export async function student(s, w, b) {
     await db`select question_id from apps.conversation_attempts where student_id=${id} and assignment_id=${a} and status!='done' and transcript is not null`;
   return {
     assignment: a,
+    rewards,
+    coins,
+    scores: scoreChange(attempts),
     questions: questions.map(({ question_id, english, korean }) => {
       const prior = attempts.filter((x) => x.question_id === question_id);
       return {

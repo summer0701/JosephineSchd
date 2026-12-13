@@ -339,3 +339,96 @@
     line-height: 21px;
   }
 }
+.lesson .answer-score {
+  background: #ffffffc9;
+  border: 1px solid #dedff8;
+  border-radius: 16px;
+  margin: 12px 0;
+  padding: 12px;
+  color: #192858;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.lesson .score-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 0;
+}
+.lesson .score-title strong {
+  font-size: 20px;
+}
+.lesson .score-title small {
+  display: inline;
+  font-size: 12px;
+}
+.lesson .score-title b {
+  background: #ece6ff;
+  color: #5129bd;
+  padding: 4px 9px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+.lesson .score-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 56px;
+  align-items: center;
+  font-size: 13px;
+  gap: 5px;
+  padding: 3px 0;
+}
+.lesson .score-row span:last-child {
+  text-align: right;
+}
+.lesson .score-row progress {
+  margin: 0;
+  height: 9px;
+}
+.lesson .score-row:nth-of-type(3) progress {
+  accent-color: #2679e9;
+}
+.lesson .score-row:nth-of-type(4) progress {
+  accent-color: #16996c;
+}
+.lesson .coin-win,
+.lesson .coin-week {
+  display: block;
+  background: linear-gradient(110deg, #fff9df, #fff2cb);
+  color: #764307;
+  text-decoration: none;
+  font-weight: 700;
+  padding: 18px;
+  border-radius: 22px;
+}
+.lesson .coin-week > div {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0;
+}
+.lesson .coin-week > div + div {
+  color: #5336b3;
+}
+.lesson .coin-week p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.lesson .typing {
+  display: inline-block;
+  width: 3px;
+  height: 1em;
+  background: #7047ed;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lesson .typing {
+    animation: cursorPulse 0.75s infinite alternate;
+  }
+}
+@keyframes cursorPulse {
+  to {
+    opacity: 0.15;
+  }
+}

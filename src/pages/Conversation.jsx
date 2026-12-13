@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { AnswerScore, ScoreSummary } from "../components/AnswerScore";
 import { Link, useNavigate } from "react-router-dom";
 import {
   api,
@@ -6,13 +7,14 @@ import {
   encodeRecording,
   forget,
   logged,
-  login,
-  signup,
+  linkDevice,
+  studentClass,
   name,
   week,
   period,
 } from "../utils/lesson";
 import { clearLoginSession } from "../utils/loginSession";
+import { fetchStudentCoin } from "../components/Navigation";
 
 export function Art({ n = 0 }) {
   return (
@@ -40,103 +42,44 @@ export function Weeks({ value, change }) {
     </select>
   );
 }
-export function SignIn({ role = "student", onLogin }) {
-  const [joining, join] = useState(false);
-  const [msg, set] = useState(""),
-    [busy, wait] = useState(false);
+function Connect({ onLogin }) {
+  const [busy, wait] = useState(false),
+    [msg, say] = useState("");
   async function submit(e) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
+    const code = new FormData(e.currentTarget).get("code");
     wait(true);
+    say("");
     try {
-      if (joining) {
-        await signup(f.get("email").trim(), f.get("password"));
-        join(false);
-        set(
-          "이메일에서 가입을 확인한 뒤 이 화면으로 돌아와 로그인해 주세요. 이미 가입했다면 기존 비밀번호를 사용하세요.",
-        );
-        return;
-      }
-      await login(
-        role,
-        f.get("email").trim(),
-        f.get("password"),
-        f.get("code")?.trim(),
-      );
+      await linkDevice(code);
       onLogin();
     } catch (e) {
-      set(e.message);
+      say(e.message);
     } finally {
       wait(false);
     }
   }
   return (
     <form className="paper lesson-form" onSubmit={submit}>
-      <h2>
-        {joining
-          ? "회화 계정 만들기"
-          : role === "student"
-            ? "영어회화 계정 연결"
-            : "선생님 로그인"}
-      </h2>
-      {!configured ? (
-        <p>
-          회화 서버를 준비 중이에요. 기존 플래시카드는 바로 이용할 수 있어요.
-        </p>
-      ) : (
-        <>
-          {joining && (
-            <p>
-              인증 메일을 받고 사용할 비밀번호를 8자 이상 입력해 주세요. 관리자
-              권한은 등록된 선생님 이메일에만 부여됩니다.
-            </p>
-          )}
-          {!joining && role === "student" && (
-            <p>
-              선생님이 알려 준 회화 계정으로 로그인해요. 처음 한 번만 초대
-              코드가 필요해요.
-            </p>
-          )}
-          <input
-            name="email"
-            aria-label="이메일"
-            type="email"
-            autoComplete="username"
-            required
-            placeholder="이메일"
-          />
-          <input
-            name="password"
-            aria-label="비밀번호"
-            type="password"
-            autoComplete={joining ? "new-password" : "current-password"}
-            minLength={joining ? 8 : undefined}
-            required
-            placeholder="비밀번호"
-          />
-          {!joining && role === "student" && (
-            <input
-              aria-label="초대 코드"
-              name="code"
-              placeholder="처음 연결할 때만 초대 코드 입력"
-            />
-          )}
-          <button className="primary" disabled={busy}>
-            {joining ? "가입 인증 메일 받기" : "로그인"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              join(!joining);
-              set("");
-            }}
-          >
-            {joining ? "로그인으로 돌아가기" : "처음이신가요? 계정 만들기"}
-          </button>
-        </>
-      )}
-      <p role="alert">{msg}</p>
+      <h2>{name()} 님, 처음 한 번만 연결해요</h2>
+      <p>
+        선생님이 보내 준 개인 코드를 입력하세요. 이 브라우저에서 다음부터 바로
+        시작할 수 있어요.
+      </p>
+      <input
+        required
+        name="code"
+        aria-label="개인 코드"
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        placeholder="XXXX-XXXX-XXXX"
+        maxLength={48}
+      />
+      <button className="primary" disabled={busy || !configured}>
+        {busy ? "확인 중…" : "내 숙제 연결하기"}
+      </button>
+      <p role="alert">{configured ? msg : "회화 서버를 준비 중이에요."}</p>
     </form>
   );
 }
@@ -169,6 +112,12 @@ function Header({ title, children }) {
 export function Homework() {
   const nav = useNavigate(),
     s = useSummary(week());
+  const [flash, setFlash] = useState(null);
+  useEffect(() => {
+    fetchStudentCoin(name(), studentClass())
+      .then(setFlash)
+      .catch(() => setFlash(null));
+  }, []);
   return (
     <main className="lesson">
       <div className="lesson-wrap">
@@ -221,6 +170,19 @@ export function Homework() {
             )}
           </div>
         </section>
+        {s && (
+          <Link className="paper coin-win" to="/growth-stats">
+            {flash != null && s.balance != null && (
+              <>
+                <strong>🪙 내 코인 {flash + s.balance}개</strong>
+                <p>
+                  플래시카드 {flash}코인 + 영어회화 {s.balance}코인
+                </p>
+              </>
+            )}
+            이번 주 영어회화 +{s.coins ?? 0}코인 · 학습 기록 ›
+          </Link>
+        )}
         {[
           ["flashcards", "플래시카드 숙제", "단어를 외우고 퀴즈로 확인해요."],
           ["conversation", "영어회화 숙제", "AI와 대화하며 말하기를 연습해요."],
@@ -239,17 +201,54 @@ export function Homework() {
     </main>
   );
 }
-export function LessonStats() {
+function WeeklyCoins({ records, w, s }) {
+  const from = Date.parse(w);
+  const cards = records?.filter((row) => {
+    const parts = row.savedAt.match(/\d+/g);
+    if (!parts || parts.length < 3) return false;
+    const [year, month, day] = parts.map(Number);
+    const t = Date.UTC(year, month - 1, day);
+    return t >= from && t < from + 604800000;
+  });
+  const flash = cards?.reduce((n, r) => n + r.earnedXp, 0);
+  const talk = s?.coins;
+  return (
+    <section className="paper coin-week">
+      <small>{period(w)} · 모은 코인</small>
+      <h2>
+        🪙{" "}
+        {flash != null && talk != null ? flash + talk + "코인" : "과목별 코인"}
+      </h2>
+      <div>
+        <span>플래시카드</span>
+        <b>{flash == null ? "확인 중" : flash + "코인"}</b>
+      </div>
+      <div>
+        <span>영어회화</span>
+        <b>{talk == null ? "연결 확인" : talk + "코인"}</b>
+      </div>
+      {s?.done > 0 && (
+        <p>
+          회화 {s.done}문제 완료로 {2 * s.done}코인 · 점수 보너스{" "}
+          {talk - 2 * s.done - s.repeats}코인 · 따라 말하기 {s.repeats}코인
+        </p>
+      )}
+    </section>
+  );
+}
+export function LessonStats({ records }) {
   const [w, set] = useState(week()),
     s = useSummary(w);
   return (
     <div className="lesson lesson-inline">
-      <Header title="영어회화 기록">
+      <Header title="주간 학습 기록">
         <Weeks value={w} change={set} />
       </Header>
+      <WeeklyCoins records={records} w={w} s={s} />
       <div className="paper">
+        <h2>영어회화 기록</h2>
         {!s ? (
-          <Link to="/conversation">회화 계정 연결 및 숙제 열기 ›</Link>
+          <Link to="/conversation">회화 숙제 열기 ›</Link>
         ) : !s.total ? (
           "배정된 회화 숙제가 없어요."
         ) : (
@@ -265,6 +264,7 @@ export function LessonStats() {
                   : "기록 없음"}
               </p>
             ))}
+            <ScoreSummary scores={s.scores} />
             <p>{s.strength}</p>
             {s.goal && <p>다음 목표　{s.goal}</p>}
           </>
@@ -279,6 +279,7 @@ export function Conversation() {
     [idx, move] = useState(0),
     [msg, say] = useState(""),
     [busy, wait] = useState(""),
+    [live, setLive] = useState(null),
     [record, rec] = useState(false),
     [hint, show] = useState(false),
     [clip, save] = useState(""),
@@ -304,19 +305,26 @@ export function Conversation() {
     };
   }, []);
   useEffect(() => {
-    if (answers.length)
+    if (live?.text || answers.length)
       feedbackEnd.current?.scrollIntoView({
         block: "nearest",
         behavior: "smooth",
       });
     else window.scrollTo(0, 0);
-  }, [idx, answers.length, finish]);
+  }, [idx, answers.length, finish, live?.text]);
   async function run(label, fn) {
     wait(label);
     say("");
     try {
       await fn();
     } catch (e) {
+      if (!logged()) {
+        setAuth(false);
+        set(null);
+        end(false);
+        save("");
+        player.current?.pause();
+      }
       say(e.message);
     } finally {
       wait("");
@@ -353,12 +361,22 @@ export function Conversation() {
   }
   async function send(blob) {
     await run("답변을 살펴보고 있어요", async () => {
-      const d = await api("attempt", {
-        ...params(),
-        number: answers.length + 1,
-        request: crypto.randomUUID(),
-        wav: blob ? await encodeRecording(blob) : undefined,
-      });
+      let d;
+      try {
+        d = await api(
+          "attempt",
+          {
+            ...params(),
+            number: answers.length + 1,
+            request: crypto.randomUUID(),
+            wav: blob ? await encodeRecording(blob) : undefined,
+          },
+          "student",
+          (part) => setLive((old) => ({ ...old, ...part })),
+        );
+      } finally {
+        setLive(null);
+      }
       set(d);
       show(false);
       if (answers.length === 0) await speak(q, d);
@@ -437,7 +455,13 @@ export function Conversation() {
           )}
         </Header>
         {!auth ? (
-          <SignIn onLogin={() => setAuth(true)} />
+          <Connect
+            onLogin={() => {
+              say("");
+              setAuth(true);
+              open();
+            }}
+          />
         ) : !data ? (
           <section className="paper center">
             <Art />
@@ -445,6 +469,11 @@ export function Conversation() {
             <p>
               질문을 듣고 답하면 한국어로 힌트를 줄게요. 두 번 모두 어려우면 AI
               모범답안을 듣고 한 번 따라 말해요.
+            </p>
+            <p>
+              한 문제를 마치면 2코인! 두 답변 중 최고점이 80점 이상이면 +1코인,
+              90점 이상이면 +2코인이에요. 두 번 모두 어려웠다면 따라 말하기를
+              마치고 +1코인을 받아요.
             </p>
             <button disabled={!!busy} className="primary" onClick={open}>
               이번 주 숙제 시작 · 이어하기
@@ -456,6 +485,10 @@ export function Conversation() {
           <section className="paper center">
             <Art n={3} />
             <h2>{data.questions.length}문제를 모두 마쳤어요!</h2>
+            <div className="coin-win">
+              🪙 영어회화로 {data.coins ?? 0}코인을 모았어요!
+            </div>
+            <ScoreSummary scores={data.scores} />
             <Link to="/growth-stats">학습 기록 보기 ›</Link>
             <button
               onClick={() => {
@@ -489,6 +522,12 @@ export function Conversation() {
                       : a.attempt_no + "차 답변"}
                   </b>
                   <p>{a.transcript}</p>
+                  <AnswerScore
+                    score={a.result.score}
+                    previous={
+                      a.attempt_no === 2 ? answers[0]?.result.score : null
+                    }
+                  />
                 </section>
                 <section className="paper coach">
                   <b>{a.result.strength_ko}</b>
@@ -510,6 +549,27 @@ export function Conversation() {
                 </section>
               </React.Fragment>
             ))}
+            {live && (
+              <>
+                <section className="paper mine">
+                  <b>내 답변</b>
+                  <p>{live.text}</p>
+                </section>
+                <section className="paper coach" aria-busy="true">
+                  <b>{live.strength_ko || "답변을 살펴보고 있어요"}</b>
+                  <p>
+                    {live.feedback_ko}
+                    <span className="typing" aria-hidden="true" />
+                  </p>
+                </section>
+              </>
+            )}
+            {data.rewards?.[q.key] > 0 && (
+              <div className="paper coin-win">
+                🪙 이번 문제 +{data.rewards[q.key]}코인 · 이번 주 회화{" "}
+                {data.coins}코인
+              </div>
+            )}
             {clip && !record && (
               <audio
                 ref={replay}
@@ -616,21 +676,30 @@ export function Conversation() {
           </>
         )}
         <p ref={feedbackEnd} role="status">
-          {busy || msg}
+          {live ? "" : busy || msg}
         </p>
         {auth && !record && !busy && (
           <button
             onClick={() => {
-              forget("student");
-              setAuth(false);
-              set(null);
-              end(false);
-              save("");
-              say("");
-              player.current?.pause();
+              if (
+                !window.confirm(
+                  "이 기기의 연결을 해제하면 선생님께 새 코드를 받아야 해요. 해제할까요?",
+                )
+              )
+                return;
+              run("연결 해제 중", async () => {
+                await api("unlink");
+                forget("student");
+                setAuth(false);
+                set(null);
+                end(false);
+                save("");
+                say("");
+                player.current?.pause();
+              });
             }}
           >
-            회화 계정 로그아웃
+            이 기기 연결 해제
           </button>
         )}
       </div>

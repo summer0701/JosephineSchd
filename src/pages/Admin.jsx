@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { ScoreSummary, changeLabel } from "../components/AnswerScore";
 import { Link } from "react-router-dom";
 import LegacyDashboard from "./LegacyDashboard";
 import { Weeks } from "./Conversation";
@@ -48,6 +49,7 @@ function Detail({ row, w, run, copy, cls }) {
         스스로 고침　{counts(s.fixed)}　두 번 모두 어려움　
         {counts(s.persistent)}
       </p>
+      <ScoreSummary scores={s.scores} />
       <details>
         <summary>문항별 답변과 피드백</summary>
         {row.questions.map((q) => (
@@ -59,6 +61,9 @@ function Detail({ row, w, run, copy, cls }) {
                 <p key={a.attempt_no}>
                   {a.attempt_no === 3 ? "따라 말하기" : a.attempt_no + "차"}　
                   {a.transcript}
+                  {a.result.score && (
+                    <strong> · {a.result.score.total}점</strong>
+                  )}
                   <br />
                   {a.result.strength_ko} {a.result.feedback_ko}{" "}
                   {a.result.weakness_tags.map((x) => labels[x]).join(", ")}
@@ -174,7 +179,8 @@ export default function Admin() {
     [query, search] = useState(""),
     [filter, limit] = useState(""),
     [fallback, manual] = useState(""),
-    [usage, meter] = useState();
+    [usage, meter] = useState(),
+    [issued, issue] = useState(null);
   useEffect(() => {
     if (
       !/[?&](code|error)=/.test(window.location.search) &&
@@ -192,6 +198,7 @@ export default function Admin() {
     let active = true;
     set(null);
     pick("");
+    issue(null);
     say("");
     manual("");
     request("admin", { cls, week: w })
@@ -215,10 +222,25 @@ export default function Admin() {
         meter(result);
         return;
       }
+      if (action === "invite") {
+        issue((old) => ({
+          ...result,
+          issued: [
+            ...(old?.issued || []).filter(
+              (x) => !result.issued.some((y) => y.name === x.name),
+            ),
+            ...result.issued,
+          ],
+        }));
+        window.scrollTo(0, 0);
+      }
       set(await request("admin", args));
       say(
         action === "invite"
-          ? "24시간 유효한 일회용 코드　" + result.code
+          ? result.issued.length +
+              "명 발급 · 기존 학생 " +
+              result.skipped.length +
+              "명 유지"
           : action === "sync"
             ? result.total + "문항 반영 · 버전 " + result.version
             : action === "generate"
@@ -276,6 +298,7 @@ export default function Admin() {
                 manual("");
                 say("");
                 meter(null);
+                issue(null);
               }}
             >
               로그아웃
@@ -300,6 +323,41 @@ export default function Admin() {
             <p role="status" className="notice">
               {busy ? "처리 중…" : msg}
             </p>
+            {issued && (
+              <section className="paper lesson-form">
+                <h2>{group} · 학생별 개인 코드</h2>
+                {issued.issued.length > 0 && (
+                  <p>
+                    발급 후 24시간 동안 한 번만 쓸 수 있어요. 창을 닫으면 코드를
+                    다시 볼 수 없어요. 학생별로 복사해 전달해 주세요.
+                  </p>
+                )}
+                {issued.issued.map(({ name, code }) => (
+                  <div key={name} className="tools">
+                    <strong>{name}</strong>
+                    <code>{code}</code>
+                    <button
+                      onClick={() => copy(code)}
+                      aria-label={name + " 코드 복사"}
+                    >
+                      코드 복사
+                    </button>
+                  </div>
+                ))}
+                {issued.skipped.length > 0 && (
+                  <p>기존 연결 유지　{issued.skipped.join(", ")}</p>
+                )}
+                <button
+                  onClick={() => {
+                    issue(null);
+                    manual("");
+                    say("");
+                  }}
+                >
+                  닫기
+                </button>
+              </section>
+            )}
             {fallback && (
               <textarea
                 readOnly
@@ -355,7 +413,8 @@ export default function Admin() {
                           {[
                             "학생",
                             "완료",
-                            "1차 → 2차",
+                            "평균 점수 변화",
+                            "정확도 1차 → 2차",
                             "스스로 고침",
                             "남은 연습",
                             "리포트",
@@ -370,11 +429,31 @@ export default function Admin() {
                           <tr key={x.id}>
                             <td>
                               {x.name}
-                              <small>{x.id.slice(0, 6)}</small>
+                              <small>
+                                {x.id.slice(0, 6)} ·{" "}
+                                {x.connected
+                                  ? "연결됨"
+                                  : x.invited
+                                    ? "코드 발급됨"
+                                    : "미연결"}
+                              </small>
                             </td>
                             <td>
                               {x.summary.done}/{x.summary.total}{" "}
                               {status(x.summary)}
+                            </td>
+                            <td>
+                              {x.summary.scores ? (
+                                <>
+                                  {x.summary.scores.total.first} →{" "}
+                                  {x.summary.scores.total.second}점{" "}
+                                  <b>
+                                    {changeLabel(x.summary.scores.total.delta)}
+                                  </b>
+                                </>
+                              ) : (
+                                "—"
+                              )}
                             </td>
                             <td>
                               {rate(x.summary.first)} → {rate(x.summary.second)}
@@ -414,21 +493,31 @@ export default function Admin() {
                 )}
                 <details className="paper">
                   <summary>학생 등록과 무료 사용량</summary>
+                  <p>
+                    현재 반의 학생 이름을 기존 로그인과 똑같이 입력하세요. 이미
+                    등록한 학생은 상세 화면에서 코드를 재발급하세요.
+                  </p>
                   <form
                     className="tools"
                     onSubmit={(e) => {
                       e.preventDefault();
                       run("invite", {
-                        name: new FormData(e.currentTarget).get("name"),
+                        names: new FormData(e.currentTarget)
+                          .get("name")
+                          .split(/[\n,\t]+/)
+                          .map((x) => x.trim())
+                          .filter(Boolean),
                       });
                     }}
                   >
-                    <input
+                    <textarea
                       name="name"
                       required
-                      placeholder="기존 로그인 이름"
+                      rows={5}
+                      aria-label="학생 이름 목록"
+                      placeholder="학생 이름을 한 줄에 한 명씩 붙여 넣으세요. 쉼표로 구분해도 됩니다."
                     />
-                    <button>학생 추가 및 코드 발급</button>
+                    <button>신규 학생별 코드 발급</button>
                   </form>
                   <button onClick={() => run("usage")}>사용량 확인</button>
                   {usage && (

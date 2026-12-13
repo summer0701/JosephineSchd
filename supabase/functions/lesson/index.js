@@ -1,3 +1,4 @@
+import { streamResponse } from "./stream.js";
 import { db, env, ensure, hash, sheet, quota, Notice } from "./services.js";
 import { monday, cards, summarize, report } from "./rules.js";
 import { latest, sync, load, student } from "./state.js";
@@ -34,20 +35,52 @@ async function teacher(user, b, w) {
     };
   }
   if (b.action === "invite") {
-    ensure(typeof b.name === "string" && b.name.trim() && b.name.length <= 60);
-    const code = crypto.randomUUID();
-    const key = await hash(code);
-    if (b.id) {
-      const rows =
-        await db`update apps.student_memberships set invite_hash=${key},expires_at=now()+interval '24 hours',auth_user_id=null where student_id=${b.id} and class_id=${c} and active returning name`;
-      ensure(rows.length);
-    } else
-      await db`insert into apps.student_memberships(class_id,name,invite_hash,expires_at) values(${c},${b.name.trim()},${key},now()+interval '24 hours')`;
-    return { code };
+    const rawNames = b.id ? [b.name] : (b.names ?? [b.name]);
+    ensure(
+      Array.isArray(rawNames) &&
+        rawNames.length > 0 &&
+        rawNames.length <= 100 &&
+        rawNames.every(
+          (n) => typeof n === "string" && n.trim() && n.length <= 60,
+        ),
+      "학생 이름을 1~100개 입력해 주세요.",
+    );
+    const names = rawNames.map((n) => n.trim());
+    ensure(
+      new Set(names).size === names.length,
+      "이름이 중복돼요. 같은 반에서는 서로 다른 로그인 이름을 사용해 주세요.",
+    );
+    return db.begin(async (sql) => {
+      await sql`select pg_advisory_xact_lock(hashtext(${"invite:" + c}))`;
+      const issued = [],
+        skipped = [];
+      for (const name of names) {
+        const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const code = Array.from(
+          crypto.getRandomValues(new Uint8Array(12)),
+          (b) => alphabet[b & 31],
+        ).join("");
+        const key = await hash(code);
+        if (b.id) {
+          const rows =
+            await sql`update apps.student_memberships set invite_hash=${key},expires_at=now()+interval '24 hours',auth_user_id=null,device_hash=null where student_id=${b.id} and class_id=${c} and name=${name} and active returning name`;
+          ensure(rows.length);
+        } else {
+          const rows =
+            await sql`insert into apps.student_memberships(class_id,name,invite_hash,expires_at) select ${c},${name},${key},now()+interval '24 hours' where not exists(select 1 from apps.student_memberships where class_id=${c} and name=${name} and active) returning name`;
+          if (!rows.length) {
+            skipped.push(name);
+            continue;
+          }
+        }
+        issued.push({ name, code: code.match(/.{4}/g).join("-") });
+      }
+      return { issued, skipped };
+    });
   }
   const a = await latest(db, c, w);
   const people =
-    await db`select m.student_id id,m.name,e.assignment_id from apps.student_memberships m left join apps.lesson_enrollments e on e.student_id=m.student_id and e.week_start=${w} where m.class_id=${c} and m.active order by m.name,m.student_id`;
+    await db`select m.student_id id,m.name,m.device_hash is not null as connected,m.expires_at>now() as invited,e.assignment_id from apps.student_memberships m left join apps.lesson_enrollments e on e.student_id=m.student_id and e.week_start=${w} where m.class_id=${c} and m.active order by m.name,m.student_id`;
   const rows = [];
   for (const p of people) {
     if (b.id && b.id !== p.id) continue;
@@ -100,13 +133,51 @@ async function teacher(user, b, w) {
   return { classes, cls: c, rows };
 }
 
-export async function dispatch(req) {
+export async function dispatch(req, emit) {
   const raw = await req.text();
   ensure(raw.length < 1400000);
   const b = JSON.parse(raw);
   if (b.action === "cards") return { csv: cards(await sheet()) };
+  if (b.action === "link") {
+    ensure(typeof b.code === "string");
+    const key = await hash(b.code.replace(/[\s-]/g, "").toUpperCase());
+    const device = crypto.randomUUID() + crypto.randomUUID();
+    const deviceHash = await hash(device);
+    const linked =
+      await db`update apps.student_memberships set device_hash=${deviceHash},invite_hash=null,expires_at=null where invite_hash=${key} and expires_at>now() and active and device_hash is null and name=${b.name} and class_id=${b.cls} returning student_id`;
+    ensure(
+      linked.length,
+      "코드와 로그인 이름, 반을 확인해 주세요. 사용했거나 만료된 코드는 선생님께 다시 받아 주세요.",
+    );
+    return { device };
+  }
   const authorization = req.headers.get("authorization");
   ensure(authorization, "로그인이 필요해요.");
+  const w =
+    ["stats", "admin", "sync", "save", "generate"].includes(b.action) && b.week
+      ? b.week
+      : monday();
+  ensure(/^\d{4}-\d\d-\d\d$/.test(w) && monday(Date.parse(w)) === w);
+  if (authorization.startsWith("Bearer device.")) {
+    ensure(
+      ["start", "stats", "audio", "attempt", "reveal", "unlink"].includes(
+        b.action,
+      ),
+    );
+    const digest = await hash(authorization.slice("Bearer device.".length));
+    const [s] =
+      await db`select student_id,name,class_id from apps.student_memberships where device_hash=${digest} and active`;
+    if (!s || s.name !== b.name || s.class_id !== b.cls)
+      return { relink: true };
+    if (b.action === "unlink") {
+      await db`update apps.student_memberships set device_hash=null where device_hash=${digest}`;
+      return { disconnected: true };
+    }
+    return student(s, w, b, emit);
+  }
+  ensure(
+    ["admin", "sync", "save", "generate", "invite", "usage"].includes(b.action),
+  );
   const r = await fetch(env("SUPABASE_URL") + "/auth/v1/user", {
     headers: { authorization, apikey: env("SUPABASE_ANON_KEY") },
   });
@@ -114,30 +185,7 @@ export async function dispatch(req) {
   const user = await r.json();
   const { id } = user;
   ensure(id);
-  const w =
-    ["stats", "admin", "sync", "save", "generate"].includes(b.action) && b.week
-      ? b.week
-      : monday();
-  ensure(/^\d{4}-\d\d-\d\d$/.test(w) && monday(Date.parse(w)) === w);
-  if (
-    ["admin", "sync", "save", "generate", "invite", "usage"].includes(b.action)
-  )
-    return teacher(user, b, w);
-  if (b.action === "link") {
-    ensure(typeof b.code === "string");
-    const key = await hash(b.code.trim());
-    const linked =
-      await db`update apps.student_memberships set auth_user_id=${id},invite_hash=null,expires_at=null where invite_hash=${key} and expires_at>now() and active and auth_user_id is null and name=${b.name} and class_id=${b.cls} returning student_id`;
-    ensure(linked.length, "초대 코드와 반, 이름을 확인해 주세요.");
-    return { linked: true };
-  }
-  const [s] =
-    await db`select student_id,name,class_id from apps.student_memberships where auth_user_id=${id} and active`;
-  ensure(
-    s && s.name === b.name && s.class_id === b.cls,
-    "선생님이 발급한 초대 코드로 계정을 연결해 주세요.",
-  );
-  return student(s, w, b);
+  return teacher(user, b, w);
 }
 if (Deno.env.get("LESSON_TEST") !== "true")
   Deno.serve(async (req) => {
@@ -151,6 +199,13 @@ if (Deno.env.get("LESSON_TEST") !== "true")
     if (req.method === "OPTIONS") return new Response(null, { headers });
     try {
       ensure(req.method === "POST");
+      if (req.headers.get("accept") === "application/x-ndjson")
+        return streamResponse(
+          (emit) => dispatch(req, emit),
+          headers,
+          (e) =>
+            e instanceof Notice ? e.message : "회화 숙제를 다시 열어 주세요.",
+        );
       return Response.json(await dispatch(req), { headers });
     } catch (e) {
       return Response.json(

@@ -335,6 +335,7 @@ const TrendChart = ({ records }) => {
 
 function GrowthStats() {
   const [records, setRecords] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState("성장 통계를 불러오는 중입니다.");
   const studentName = localStorage.getItem(LOGIN_USER_KEY) || "";
 
@@ -342,8 +343,10 @@ function GrowthStats() {
     const loadStats = async () => {
       try {
         const rows = await fetchStatsRows();
-        const studentRows = rows.filter((row) => row.studentName === studentName);
+        const cls = localStorage.getItem("josephineLoginClass");
+        const studentRows = rows.filter((row) => row.studentName === studentName && row.className === cls);
         setRecords(studentRows);
+        setLoaded(true);
         setStatus(studentRows.length > 0 ? "" : "아직 저장된 성장 통계가 없습니다.");
       } catch (error) {
         console.error("성장 통계 로딩 오류:", error);
@@ -390,10 +393,10 @@ function GrowthStats() {
 
   return (
     <main className="growth-page">
-      <LessonStats />
+      <LessonStats records={loaded ? records : null} />
       <section className="growth-header">
         <div>
-          <h2>나의 성장 통계</h2>
+          <h2>플래시카드 성장 통계</h2>
           <p>학생별 학습 성장 리포트</p>
         </div>
         <div className="growth-date">{new Date().toLocaleDateString("ko-KR")}</div>
@@ -435,9 +438,9 @@ function GrowthStats() {
               <small>점</small>
             </article>
             <article className="growth-metric">
-              <span>누적 획득 XP</span>
+              <span>누적 획득 코인</span>
               <strong>{summary.earnedXp}</strong>
-              <small>XP</small>
+              <small>코인</small>
             </article>
             <article className="growth-metric">
               <span>최근 결과</span>
@@ -525,7 +528,7 @@ function GrowthStats() {
                 <span>총시도횟수</span>
                 <span>평균일치율</span>
                 <span>최종점수</span>
-                <span>XP</span>
+                <span>코인</span>
               </div>
               {[...records].slice(-4).reverse().map((record) => (
                 <div className="growth-table-row" key={record.id}>
@@ -538,7 +541,7 @@ function GrowthStats() {
                   <span data-label="총시도횟수">{record.totalAttempts}</span>
                   <span data-label="평균일치율">{record.cardAverageRate}</span>
                   <span data-label="최종점수">{record.finalScore}</span>
-                  <span data-label="XP">{record.earnedXp}</span>
+                  <span data-label="코인">{record.earnedXp}</span>
                 </div>
               ))}
             </div>

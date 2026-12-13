@@ -1,4 +1,4 @@
-import { api } from "../utils/lesson";
+import { api, conversationBalance } from "../utils/lesson";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -753,6 +753,7 @@ function Flashcards() {
   const [isCompleted, setIsCompleted] = useState(false);
   const [xpSaveResult, setXpSaveResult] = useState(null);
   const [studentCoin, setStudentCoin] = useState(0);
+  const [talkCoins, setTalkCoins] = useState(null);
   const [compositionAnswer, setCompositionAnswer] = useState([]);
   const [draggedBankWord, setDraggedBankWord] = useState(null);
   const [draggedAnswerIndex, setDraggedAnswerIndex] = useState(null);
@@ -855,6 +856,7 @@ function Flashcards() {
     };
 
     loadStudentCoin();
+    conversationBalance().then(setTalkCoins).catch(() => setTalkCoins(null));
   }, [studentName, className]);
 
   useEffect(() => {
@@ -1674,7 +1676,7 @@ function Flashcards() {
             <article className="flashcard-next-part-card">
               <span className="flashcard-intro-kicker">마지막 단계 완료</span>
               <h2>Part 3 채점이 끝났습니다.</h2>
-              <p>이제 전체 결과와 획득 XP를 확인할 수 있습니다.</p>
+              <p>이제 전체 결과와 획득 코인을 확인할 수 있습니다.</p>
             </article>
           )}
 
@@ -1728,7 +1730,7 @@ function Flashcards() {
           <div className="flashcard-intro-note">
             <p>각 문제는 음성으로 답변합니다.</p>
             <p>완벽하지 않아도 괜찮습니다. <strong>50% 이상</strong> 비슷하면 정답으로 인정됩니다.</p>
-            <p>시험이 끝나면 <strong>총 시도 횟수</strong>, <strong>평균 일치율</strong>, <strong>최종 점수</strong>, <strong>획득 XP</strong>를 보여줍니다.</p>
+            <p>시험이 끝나면 <strong>총 시도 횟수</strong>, <strong>평균 일치율</strong>, <strong>최종 점수</strong>, <strong>획득 코인</strong>을 보여줍니다.</p>
           </div>
 
           <button
@@ -1765,7 +1767,7 @@ function Flashcards() {
             <div><span>카드별 평균 일치율</span><strong>{results.cardAverage}%</strong></div>
             <div><span>전체 평균 일치율</span><strong>{results.overallAverage}%</strong></div>
             <div><span>최종 점수</span><strong>{results.finalScore}점</strong></div>
-            <div><span>획득 XP</span><strong>{results.earnedXp} XP</strong></div>
+            <div><span>획득 코인</span><strong>{results.earnedXp}코인</strong></div>
           </div>
 
           <div className="flashcard-part-results">
@@ -1798,7 +1800,7 @@ function Flashcards() {
 
           <div className={`flashcard-xp-status ${xpSaveResult?.ok ? "success" : "saving"}`}>
             {xpSaveResult?.ok ? (
-              "XP 업데이트 성공"
+              "코인 적립 요청 완료"
             ) : (
               <>
                 <span>저장 중입니다. 화면을 끄지 마세요.</span>
@@ -1834,9 +1836,9 @@ function Flashcards() {
           <span>SpeakRank</span>
           <span className="flashcard-user-status">
             <span>{studentName} · {className}</span>
-            <span className="flashcard-coin" aria-label={`보유 코인 ${studentCoin}`}>
+            <span className="flashcard-coin" aria-label={`보유 코인 ${talkCoins == null ? "확인 중" : studentCoin + talkCoins}`}>
               <span aria-hidden="true">●</span>
-              {studentCoin}
+              {talkCoins == null ? "…" : studentCoin + talkCoins}
             </span>
           </span>
         </div>

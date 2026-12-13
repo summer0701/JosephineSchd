@@ -5,6 +5,7 @@ import {
   cards,
   monday,
   summarize,
+  scoreChange,
   report,
   wavMs,
 } from "./rules.js";
@@ -34,6 +35,9 @@ Deno.test("KST Sunday boundary and questions only", () => {
   );
 });
 const wrong = {
+  grammar_level: 2,
+  relevance_level: 4,
+  detail_level: 3,
   accepted: false,
   grammar_ok: false,
   weakness_tags: ["past_tense"],
@@ -95,6 +99,59 @@ Deno.test("Repetition only counts towards time, not answer accuracy", () => {
   assert.deepEqual(s.persistent.past_tense, ["a"]);
   assert.equal(s.repeats, 1);
   assert(report("Test", week, s).includes("I ran."));
+});
+Deno.test("Score rubric, matched pairs and parent report", () => {
+  const a = validate(wrong, false),
+    b = validate(correct, false);
+  assert.deepEqual(a.score, {
+    grammar: 20,
+    relevance: 40,
+    detail: 15,
+    total: 75,
+  });
+  assert.equal(b.score.total, 95);
+  assert.throws(() => validate({ ...wrong, detail_level: 8 }, false));
+  const entry = (question_id, attempt_no, result) => ({
+    question_id,
+    attempt_no,
+    result,
+    duration_ms: 500,
+  });
+  const rows = [
+    entry("a", 1, a),
+    entry("a", 2, b),
+    entry("a", 3, a),
+    entry("b", 1, a),
+  ];
+  assert.deepEqual(scoreChange(rows).total, {
+    first: 75,
+    second: 95,
+    delta: 20,
+  });
+  assert.equal(scoreChange(rows).count, 1);
+  assert.equal(scoreChange([entry("a", 1, a)]), null);
+  assert.equal(
+    scoreChange([entry("a", 1, b), entry("a", 2, a)]).total.delta,
+    -20,
+  );
+  assert.equal(
+    scoreChange([entry("a", 1, b), entry("a", 2, b)]).total.delta,
+    0,
+  );
+  assert(
+    report(
+      "학생",
+      week,
+      summarize(
+        [
+          { question_id: "a", english: "Where?" },
+          { question_id: "b", english: "When?" },
+        ],
+        rows,
+        1,
+      ),
+    ).includes("20점 올랐어요"),
+  );
 });
 Deno.test("Reject empty or invalid recording", () => {
   assert.throws(() => wavMs(new Uint8Array(44)));

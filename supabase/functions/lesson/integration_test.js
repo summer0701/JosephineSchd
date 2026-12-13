@@ -12,6 +12,18 @@ Deno.test({
     );
     const { dispatch } = await import("./index.js");
     const { db, quota } = await import("./services.js");
+    const { reward } = await import("./state.js");
+    const scored = (total) => ({ result: { score: { total } } });
+    for (const [best, coins] of [
+      [75, 2],
+      [80, 3],
+      [85, 3],
+      [90, 4],
+      [100, 4],
+    ]) {
+      assert.equal(reward([scored(best), scored(55)], false), coins);
+      assert.equal(reward([scored(55), scored(best)], false), coins);
+    }
     const original = globalThis.fetch;
     try {
       const cls = crypto.randomUUID(),
@@ -57,8 +69,17 @@ Deno.test({
         stt = 0,
         tts = 0;
       globalThis.fetch = (url, options) => {
-        if (url.includes("deepseek"))
+        if (url.includes("deepseek")) {
           assert.equal(options.headers.Authorization, "Bearer mock-apps");
+          const payload = JSON.parse(
+            JSON.parse(options.body).messages[1].content,
+          );
+          assert.equal(payload.first, undefined);
+          assert.equal(
+            payload.answer,
+            correct ? "I ate rice." : "I go to the park.",
+          );
+        }
         if (url.includes("auth/v1/user"))
           return Response.json(typeof auth === "object" ? auth : { id: auth });
         if (url.includes("oauth2"))
@@ -88,6 +109,8 @@ Deno.test({
           });
         }
         if (url.includes("tts.speech")) {
+          assert(!/[가-힣]/.test(options.body));
+          assert(options.body.includes("I went to the park."));
           tts++;
           return new Response("audio");
         }
@@ -99,6 +122,9 @@ Deno.test({
                 message: {
                   content: JSON.stringify({
                     accepted: correct,
+                    grammar_level: correct ? 4 : 2,
+                    relevance_level: 4,
+                    detail_level: 3,
                     grammar_ok: correct,
                     weakness_tags: correct ? [] : ["past_tense"],
                     strength_ko: "좋아요",
@@ -115,15 +141,24 @@ Deno.test({
           });
         throw Error("unexpected request");
       };
+      let device;
       const send = (action, params = {}) =>
         dispatch(
           new Request("https://mock", {
             method: "POST",
-            headers: { authorization: "mock" },
+            headers: {
+              authorization:
+                auth === student && device ? "Bearer device." + device : "mock",
+            },
             body: JSON.stringify({ action, cls, name: "Kim", ...params }),
           }),
         );
-      const { code } = await send("invite");
+      const names = ["Kim", "Lee", "Park", "Choi", "Han", "Jin", "Shin", "Yu"];
+      const { issued } = await send("invite", { names });
+      assert.equal(new Set(issued.map((x) => x.code)).size, 8);
+      assert.equal((await send("invite", { names })).skipped.length, 8);
+      await assert.rejects(() => send("invite", { names: ["A", "A"] }));
+      const code = issued[0].code;
       assert.equal((await send("sync")).total, 2);
       auth = student;
       await assert.rejects(() => send("admin"));
@@ -138,7 +173,12 @@ Deno.test({
       await assert.rejects(() => send("admin"));
       Deno.env.delete("LESSON_ADMIN_EMAIL");
       auth = student;
-      await send("link", { code });
+      await assert.rejects(() => send("link", { code, name: "Lee" }));
+      device = (
+        await send("link", { code: code.replaceAll("-", "").toLowerCase() })
+      ).device;
+      await assert.rejects(() => send("admin"));
+      assert.equal((await send("stats", { name: "Lee" })).relink, true);
       await assert.rejects(() => send("link", { code }));
       const start = await send("start"),
         assignment = start.assignment;
@@ -184,6 +224,8 @@ Deno.test({
       assert.equal(stt, 1);
       await assert.rejects(() => send("reveal", { key, assignment }));
       const second = await attempt(2);
+      assert.equal(second.scores.total.delta, 0);
+      assert.equal(tts, 0);
       assert(second.questions[0].repeat);
       assert.equal(second.done.length, 0);
       await send("audio", { answer: true, key, assignment });
@@ -191,8 +233,9 @@ Deno.test({
       assert(tts <= 1);
       assert.equal((await send("reveal", { key, assignment })).done.length, 0);
       assert.equal((await attempt(3)).done.length, 1);
+      assert.equal((await attempt(3)).coins, 3);
       auth = teacher;
-      const row = (await send("generate")).rows[0];
+      const row = (await send("generate")).rows.find((x) => x.name === "Kim");
       await send("save", {
         id: row.id,
         key: row.key,
@@ -207,11 +250,20 @@ Deno.test({
       await assert.rejects(() => attempt(3));
       await send("reveal", { key, assignment });
       assert.equal((await send("stats")).summary.done, 2);
+      assert.equal((await send("reveal", { key, assignment })).coins, 7);
+      assert.equal((await send("stats")).summary.balance, 7);
       auth = teacher;
-      const admin = (await send("admin")).rows[0];
+      const admin = (await send("admin")).rows.find((x) => x.name === "Kim");
       assert.equal(admin.parent.status, "stale");
       assert.equal(admin.summary.repeats, 1);
       assert.deepEqual(admin.summary.second, [1, 2]);
+      const next = (await send("invite", { id: admin.id })).issued[0].code;
+      auth = student;
+      assert.equal((await send("stats")).relink, true);
+      device = (await send("link", { code: next })).device;
+      assert.equal((await send("stats")).summary.done, 2);
+      await send("unlink");
+      assert.equal((await send("stats")).relink, true);
       const { remaining } = await quota("groq");
       Deno.env.set("GROQ_RPM", String(21 - remaining.GROQ_RPM));
       const results = await Promise.allSettled([

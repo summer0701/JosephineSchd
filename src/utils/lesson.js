@@ -4,9 +4,23 @@ const apikey = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY;
 export const configured = Boolean(url && apikey);
 export const name = () => localStorage.getItem(LOGIN_USER_KEY);
 export const studentClass = () => localStorage.getItem(LOGIN_CLASS_KEY);
+const deviceKey = () =>
+  "lesson.device." + JSON.stringify([studentClass(), name()]);
 export const logged = (role = "student") =>
-  !!sessionStorage.getItem("lesson." + role);
-export const forget = (role) => sessionStorage.removeItem("lesson." + role);
+  role === "student"
+    ? !!localStorage.getItem(deviceKey())
+    : !!sessionStorage.getItem("lesson.teacher");
+export const forget = (role) =>
+  role === "student"
+    ? localStorage.removeItem(deviceKey())
+    : sessionStorage.removeItem("lesson.teacher");
+export async function linkDevice(code) {
+  const key = deviceKey();
+  const result = await api("link", { code });
+  if (!result.device || key !== deviceKey())
+    throw Error("학생 정보를 확인한 뒤 다시 연결해 주세요.");
+  localStorage.setItem(key, result.device);
+}
 async function createChallenge() {
   const bytes = crypto.getRandomValues(new Uint8Array(48));
   const verifier = Array.from(bytes, (x) =>
@@ -60,25 +74,6 @@ export async function finishTeacherLogin() {
   if (!r.ok) throw Error("지정된 관리자 Google 계정만 로그인할 수 있습니다.");
   sessionStorage.setItem("lesson.teacher", JSON.stringify(session));
 }
-export async function signup(email, password) {
-  const { code_challenge } = await createChallenge();
-  const r = await fetch(url + "/auth/v1/signup", {
-    method: "POST",
-    headers: { apikey, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email,
-      password,
-      code_challenge,
-      code_challenge_method: "s256",
-    }),
-  });
-  if (!r.ok)
-    throw Error(
-      r.status === 429
-        ? "메일 요청이 많아요. 잠시 후 다시 시도해 주세요."
-        : "가입하지 못했어요. 이메일과 비밀번호를 확인하거나 기존 계정으로 로그인해 주세요.",
-    );
-}
 async function sign(role, data) {
   if (!configured) throw Error("회화 서버를 준비 중이에요.");
   const r = await fetch(
@@ -113,22 +108,47 @@ async function sign(role, data) {
     sessionStorage.setItem("lesson." + role, JSON.stringify(session));
   return session;
 }
-export async function login(role, email, password, code) {
-  await sign(role, { email, password });
+const refreshing = {};
+export async function conversationBalance() {
+  if (!logged()) return 0;
+  const { summary } = await api("stats");
+  return summary.balance ?? 0;
+}
+export async function readEvents(body, onEvent) {
+  const reader = body.getReader(),
+    decoder = new TextDecoder();
+  let buffer = "";
   try {
-    if (code) await api("link", { code });
-    await api(role === "student" ? "stats" : "admin", {}, role);
-  } catch (e) {
-    forget(role);
-    throw e;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === "done") return event.data;
+        if (event.type === "error") throw Error(event.error);
+        onEvent(event);
+      }
+    }
+    throw Error("연결이 끊겼어요. 숙제를 다시 열어 주세요.");
+  } finally {
+    reader.releaseLock();
   }
 }
-const refreshing = {};
-export async function api(action, params = {}, role = "student") {
+export async function api(action, params = {}, role = "student", onEvent) {
   if (!configured) throw Error("회화 서버를 준비 중이에요.");
   let s = JSON.parse(sessionStorage.getItem("lesson." + role) || "null");
   const headers = { apikey, "Content-Type": "application/json" };
-  if (action !== "cards") {
+  if (onEvent) headers.Accept = "application/x-ndjson";
+  const key = deviceKey();
+  const token = localStorage.getItem(key);
+  if (role === "student" && !["link", "cards"].includes(action)) {
+    if (!token) throw Error("개인 코드를 입력해 주세요.");
+    headers.Authorization = "Bearer device." + token;
+  } else if (role === "teacher") {
     if (!s) throw Error("회화 계정으로 로그인해 주세요.");
     if (s.expires < Date.now() + 30000) {
       refreshing[role] ??= sign(role, {
@@ -149,7 +169,14 @@ export async function api(action, params = {}, role = "student") {
       ...params,
     }),
   });
-  const result = await r.json();
+  const result =
+    onEvent && r.headers.get("content-type")?.includes("application/x-ndjson")
+      ? await readEvents(r.body, onEvent)
+      : await r.json();
+  if (result.relink) {
+    if (localStorage.getItem(key) === token) localStorage.removeItem(key);
+    throw Error("연결이 해제됐어요. 새 개인 코드를 입력해 주세요.");
+  }
   if (!r.ok) throw Error(result.error || "회화 서버 연결을 확인해 주세요.");
   return result;
 }
