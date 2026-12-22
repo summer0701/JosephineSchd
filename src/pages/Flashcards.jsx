@@ -433,6 +433,38 @@ const calculateResults = (cards) => {
 const getRecognitionConstructor = () =>
   window.SpeechRecognition || window.webkitSpeechRecognition;
 
+// iOS(아이폰·아이패드)는 사용자가 직접 누른 동작 안에서만 음성 인식을 허용하는 경우가 많다.
+const isIOSDevice = () =>
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+const getRecognitionErrorMessage = (error) => {
+  switch (error) {
+    case "not-allowed":
+      return isIOSDevice()
+        ? "음성 인식이 허용되지 않았습니다. '말하기 시작' 버튼을 직접 누르거나, 아래 입력칸에서 키보드 🎤 버튼으로 말해 주세요."
+        : "마이크 권한이 없습니다. 브라우저 주소창의 권한 설정에서 마이크를 허용해 주세요.";
+    case "service-not-allowed":
+      return "이 기기에서 음성 인식을 쓸 수 없습니다. (아이폰: 설정 → 일반 → 키보드 → 받아쓰기 활성화) 아래 입력칸의 키보드 🎤 버튼으로 말해 주세요.";
+    case "audio-capture":
+      return "마이크를 사용할 수 없습니다. 다른 앱이 마이크를 쓰고 있는지 확인한 뒤 다시 말하기 버튼을 눌러 주세요.";
+    case "no-speech":
+      return "목소리가 들리지 않았습니다. 다시 말하기 버튼을 누르고 말해 주세요.";
+    case "network":
+      return "음성 인식 연결에 실패했습니다. 인터넷 연결을 확인하거나 아래 입력칸을 이용해 주세요.";
+    default:
+      return "STT 인식에 실패했습니다. 다시 말하기 버튼을 눌러 주세요.";
+  }
+};
+
+// 이런 오류는 다시 눌러도 해결되지 않으므로 키보드 받아쓰기 입력칸을 보여 준다.
+const TYPED_ANSWER_FALLBACK_ERRORS = new Set([
+  "not-allowed",
+  "service-not-allowed",
+  "audio-capture",
+  "network",
+]);
+
 const playTone = (audioContext, frequency, startTime, duration, gainValue = 0.14) => {
   const oscillator = audioContext.createOscillator();
   const gain = audioContext.createGain();
@@ -745,6 +777,8 @@ function Flashcards() {
   const [dropSlotIndex, setDropSlotIndex] = useState(null);
   const [letterFeedback, setLetterFeedback] = useState("");
   const [shakeSlotIndex, setShakeSlotIndex] = useState(null);
+  const [showTypedAnswer, setShowTypedAnswer] = useState(false);
+  const [typedAnswer, setTypedAnswer] = useState("");
 
   const currentCard = cards[currentIndex];
   const results = useMemo(() => calculateResults(cards), [cards]);
@@ -852,6 +886,10 @@ function Flashcards() {
     if (!studentName || !className || cards.length === 0) return;
     localStorage.setItem(`speakRankWordProgress:${className}:${studentName}`, JSON.stringify(cards));
   }, [cards, className, studentName]);
+
+  useEffect(() => {
+    setTypedAnswer("");
+  }, [currentCard?.id]);
 
   useEffect(() => {
     if (
@@ -1384,6 +1422,13 @@ function Flashcards() {
         setStatusMessage("잠시만 기다려주세요.");
       },
       onStartStt: () => {
+        if (isIOSDevice()) {
+          // iOS는 TTS가 끝난 뒤 자동으로 STT를 켜면 막히므로, 학생이 버튼을 직접 누르게 한다.
+          activeAutoVoiceCardIdRef.current = "";
+          setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.IDLE);
+          setStatusMessage("🎤 '말하기 시작' 버튼을 눌러 말해 주세요.");
+          return;
+        }
         startListening({ isAutoStart: true, cardId: card.id });
       },
     }));
@@ -1410,7 +1455,8 @@ function Flashcards() {
     const SpeechRecognition = getRecognitionConstructor();
 
     if (!SpeechRecognition) {
-      setStatusMessage("이 브라우저는 STT를 지원하지 않습니다. Chrome에서 다시 시도해 주세요.");
+      setStatusMessage("이 브라우저는 STT를 지원하지 않습니다. 아래 입력칸에서 키보드 🎤 버튼으로 말해 주세요.");
+      setShowTypedAnswer(true);
       setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
       if (isAutoStart) {
         activeAutoVoiceCardIdRef.current = "";
@@ -1442,8 +1488,10 @@ function Flashcards() {
     };
 
     recognition.onresult = (event) => {
+      // continuous=false이므로 전체 결과가 한 문장이다. Safari는 resultIndex를 Chrome과 다르게
+      // 보내는 경우가 있어 처음부터 모두 이어 붙인다.
       let text = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      for (let i = 0; i < event.results.length; i += 1) {
         text = `${text} ${event.results[i][0]?.transcript || ""}`.trim();
       }
       transcriptRef.current = text || transcriptRef.current;
@@ -1455,11 +1503,18 @@ function Flashcards() {
       }
 
       recognitionErrorRef.current = event.error || "unknown";
-      setStatusMessage(
-        event.error === "not-allowed"
-          ? "마이크 권한이 없습니다. 브라우저 주소창의 권한 설정에서 마이크를 허용해 주세요."
-          : "STT 인식에 실패했습니다. 다시 말하기 버튼을 눌러 주세요."
-      );
+      if (event.error === "aborted") {
+        setIsListening(false);
+        setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.IDLE);
+        if (isAutoStart) {
+          activeAutoVoiceCardIdRef.current = "";
+        }
+        return;
+      }
+      setStatusMessage(getRecognitionErrorMessage(event.error));
+      if (TYPED_ANSWER_FALLBACK_ERRORS.has(event.error) || isIOSDevice()) {
+        setShowTypedAnswer(true);
+      }
       setIsListening(false);
       setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
       if (isAutoStart) {
@@ -1487,6 +1542,11 @@ function Flashcards() {
       const spokenText = transcriptRef.current.trim();
 
       if (!spokenText) {
+        if (isIOSDevice()) {
+          setShowTypedAnswer(true);
+          setStatusMessage("인식된 문장이 없습니다. 다시 말하거나 아래 입력칸에서 키보드 🎤 버튼으로 말해 주세요.");
+          return;
+        }
         setStatusMessage("STT 인식에 실패했습니다. 다시 말하기 버튼을 눌러 주세요.");
         return;
       }
@@ -1512,11 +1572,36 @@ function Flashcards() {
       recognitionRef.current = null;
       setIsListening(false);
       setVoiceFlow(FLASHCARD_VOICE_FLOW_STATES.ERROR);
-      setStatusMessage("STT를 시작하지 못했습니다. 다시 말하기 버튼을 눌러 주세요.");
+      setStatusMessage("STT를 시작하지 못했습니다. 다시 말하기 버튼을 누르거나 아래 입력칸을 이용해 주세요.");
+      setShowTypedAnswer(true);
       if (isAutoStart) {
         activeAutoVoiceCardIdRef.current = "";
       }
     }
+  };
+
+  // STT가 안 되는 환경용: 키보드 받아쓰기(🎤)나 직접 입력한 문장을 STT 결과처럼 채점한다.
+  const submitTypedAnswer = (event) => {
+    event.preventDefault();
+    const spokenText = typedAnswer.trim();
+
+    if (!currentCard || !spokenText) {
+      return;
+    }
+
+    if (isAudioBusy) {
+      setStatusMessage("TTS, STT, 녹음, 녹음 듣기는 동시에 사용할 수 없습니다.");
+      return;
+    }
+
+    setTypedAnswer("");
+
+    if (currentCard.phase === "t2-translate") {
+      applySpokenCompositionAnswer(spokenText);
+      return;
+    }
+
+    applySpokenText(spokenText);
   };
 
   const skipCard = () => {
@@ -2080,6 +2165,37 @@ function Flashcards() {
             카드 실패 처리
           </button>
         </div>
+
+        {showTypedAnswer && currentCard && !(currentCard.phase === "t1" && currentCard.wordExercise?.speakingStatus === "passed") && (
+          <form className="flashcard-typed-answer" onSubmit={submitTypedAnswer}>
+            <label htmlFor="flashcard-typed-answer-input">
+              음성 인식이 안 되면 입력칸을 누르고 키보드의 🎤 버튼으로 영어 문장을 말해 주세요.
+            </label>
+            <div className="flashcard-typed-answer-row">
+              <input
+                id="flashcard-typed-answer-input"
+                type="text"
+                lang="en"
+                inputMode="text"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder="키보드 🎤 버튼으로 말하기"
+                value={typedAnswer}
+                onChange={(event) => setTypedAnswer(event.target.value)}
+                disabled={isAudioBusy}
+              />
+              <button
+                className="flashcard-primary-button"
+                type="submit"
+                disabled={!typedAnswer.trim() || isAudioBusy}
+              >
+                제출
+              </button>
+            </div>
+          </form>
+        )}
 
         <p className="flashcard-status" role="status" aria-live="polite">{statusMessage}</p>
 
